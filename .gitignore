@@ -2,3 +2,12 @@
 __pycache__/
 *.pyc
 node_modules/
+
+# Private server configuration
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.local.toml
+.wrangler/
+node_modules/

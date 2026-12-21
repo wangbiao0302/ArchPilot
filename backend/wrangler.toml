@@ -1,0 +1,16 @@
+name = "archpilot-ai"
+main = "worker.mjs"
+compatibility_date = "2025-04-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGIN = "https://wangbiao0302.github.io"
+QWEN_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+DAILY_CAP = "30"
+TOTAL_CAP = "50"
+AI_ENABLED = "false"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "archpilot-ai"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
