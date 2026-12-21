@@ -95,10 +95,10 @@ if(window.ArchAI){
    if(aiBusy||!aiAuthorized||!auth)return;if(!img.complete||!img.naturalWidth)return ui('请等待图片载入。');
    if(!confirm('将当前户型图片发送至配置的安全后端及阿里云百炼。每次请求会扣除一次邀请码额度；请勿上传未经许可的图纸。继续？'))return;
    clearAI();let gen=aiGeneration,start=JSON.stringify(model),source=imageData,cfg=auth;
-   aiBusy=true;$('aiCheck').disabled=true;$('aiAnalyze').disabled=true;ui('正在请求视觉模型，通常需要数十秒…');
+   aiBusy=true;$('aiCheck').disabled=true;$('aiAnalyze').disabled=true;ui('正在请求视觉模型，复杂图纸可能需要数分钟…');
    try{
      let c=document.createElement('canvas'),z=Math.min(1,1800/Math.max(model.width,model.height));c.width=Math.max(1,Math.round(model.width*z));c.height=Math.max(1,Math.round(model.height*z));let g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);let data=c.toDataURL('image/jpeg',.87);if(data.length>2650000)data=c.toDataURL('image/jpeg',.65);if(data.length>2650000)throw Error('图片压缩后仍过大，请裁剪');
-     let q=await AI.request(cfg.endpoint,'/analyze',cfg.code,{image:data});
+     let q=await AI.request(cfg.endpoint,'/analyze',cfg.code,{image:data},p=>{if(gen!==aiGeneration)return;const phase={waiting:'等待百炼响应',connected:'已连接百炼，等待模型输出',generating:'模型正在生成复原数据'}[p.phase]||'正在识别';ui(phase+' · '+p.elapsed+' 秒（最长约5分钟）')});
      if(gen!==aiGeneration||imageData!==source||JSON.stringify(model)!==start){if(gen===aiGeneration)ui('图纸或编辑状态已改变，丢弃旧请求结果。请重新验证额度。');aiAuthorized=false;return}
      let next=AI.normalize(q.result,model);aiCandidate={next,start,source};$('aiApply').disabled=false;aiAuthorized=q.remaining>0;
      ui('AI 候选就绪 · '+next.walls.length+'墙带 / '+next.rooms.length+'空间 / '+next.openings.length+'门窗 · 剩余 '+q.remaining+' 次');

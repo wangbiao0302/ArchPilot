@@ -9,3 +9,14 @@ assert.throws(()=>AI.normalize({...raw,walls:[],rooms:[]},base));
 assert.throws(()=>AI.endpoint('http://example.com'));assert.throws(()=>AI.endpoint('https://fake.workers.dev.example.com'));
 assert.equal(AI.endpoint('https://archpilot.example.workers.dev/'),'https://archpilot.example.workers.dev');
 console.log('AI geometry: coordinate transform, independent dimension checks, duplicate rejection, provisional area, URL restriction passed');
+
+(async()=>{
+ const events=[{type:'progress',phase:'waiting',elapsed:0},{type:'progress',phase:'generating',elapsed:21},{type:'result',result:raw,remaining:1}];
+ const bytes=new TextEncoder().encode(events.map(x=>JSON.stringify(x)+'\n').join(''));
+ global.fetch=async(url,opts)=>{assert.equal(JSON.parse(opts.body).progress,true);let offset=0;return new Response(new ReadableStream({pull(c){if(offset>=bytes.length)return c.close();c.enqueue(bytes.slice(offset,offset+=9))}}),{headers:{'Content-Type':'application/x-ndjson'}})};
+ let progress=[];let r=await AI.request('https://test.workers.dev','/analyze','AP-test',{image:'test'},e=>progress.push(e.phase));assert.deepEqual(progress,['waiting','generating']);assert.deepEqual(r.result,raw);
+ global.fetch=async()=>new Response('{"type":"error","error":"MODEL_TIMEOUT"}\n',{headers:{'Content-Type':'application/x-ndjson'}});await assert.rejects(AI.request('https://test.workers.dev','/analyze','AP-test',{image:'test'}),/MODEL_TIMEOUT/);
+ global.fetch=async()=>new Response('{"type":"progress","phase":"waiting"}\n',{headers:{'Content-Type':'application/x-ndjson'}});await assert.rejects(AI.request('https://test.workers.dev','/analyze','AP-test',{image:'test'}),/意外结束/);
+ global.fetch=async()=>new Response(JSON.stringify({result:raw}),{headers:{'Content-Type':'application/json'}});assert.deepEqual((await AI.request('https://test.workers.dev','/analyze','AP-test',{image:'test'})).result,raw);
+ console.log('AI transport: fragmented progress, complete results, explicit errors, truncated connection and old backend compatibility passed');
+})().catch(e=>{console.error(e);process.exitCode=1});

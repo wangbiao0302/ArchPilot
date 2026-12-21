@@ -1,6 +1,6 @@
 import { PROMPT } from './prompt.mjs';
 import { ADMIN_HTML } from './admin.mjs';
-const REVISION='0.4.2', MODEL='qwen3-vl-plus', MAX_BODY=2_850_000, MAX_IMAGE=2_000_000, MAX_SIDE=2000;
+const REVISION='0.4.3', MODEL='qwen3-vl-plus', MAX_BODY=2_850_000, MAX_IMAGE=2_000_000, MAX_SIDE=2000, MODEL_TIMEOUT_MS=300000, MAX_STREAM_BYTES=2_000_000;
 const SECRET_RE=/^[A-Za-z0-9_-]{24,128}$/;
 const enc=new TextEncoder();
 const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
@@ -112,31 +112,89 @@ async function analyze(req,env){
   if(i.used>=i.max_calls)fail(429,'Invitation quota exhausted');
   const bytes=imageBytes(b?.image);let hash,id;
   try{hash=await sha(bytes);id=await reserve(env,i,hash,Date.now())}catch(e){if(e.status)throw e;fail(503,'D1_RESERVE：预扣检查异常；本次未调用模型')}
-  let usage={},state='failed',stage='MODEL_CONNECT';
-  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),90000);
+  const abort=new AbortController();
+  const run=async(report)=>modelRequest(env,url,b,i,id,abort,report);
+  // Old clients still get a single JSON response. Updated clients receive
+  // safe progress heartbeats, never partial geometry or provider secrets.
+  if(b.progress!==true)return json(await run(()=>{}));
+  let closed=false,heartbeat,phase='waiting',started=Date.now();
+  const stream=new ReadableStream({
+    start(controller){
+      const send=(event)=>{if(!closed)try{controller.enqueue(enc.encode(JSON.stringify(event)+'\n'))}catch{closed=true;abort.abort()}};
+      const status=()=>send({type:'progress',phase,elapsed:Math.floor((Date.now()-started)/1000)});
+      status();heartbeat=setInterval(status,10000);
+      (async()=>{
+        try{const result=await run(p=>{phase=p;status()});send({type:'result',...result})}
+        catch(e){send({type:'error',error:e.status?e.message:'Server error',status:e.status||500})}
+        finally{clearInterval(heartbeat);if(!closed){closed=true;controller.close()}}
+      })();
+    },
+    cancel(){closed=true;clearInterval(heartbeat);abort.abort()}
+  });
+  return new Response(stream,{headers:{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store, no-transform'}});
+}
+// Parse OpenAI-compatible SSE incrementally. Handle chunk fragmentation and
+// usage-only events, enforce a strict bound and reject truncated geometry.
+export async function readModelStream(res,onUsage=()=>{},onContent=()=>{}){
+  if(!res.body)fail(502,'MODEL_PARSE：百炼返回空响应');
+  const reader=res.body.getReader(),decoder=new TextDecoder();
+  let buffer='',data=[],raw='',finish=null,done=false,size=0,usage={},announced=false;
+  const flush=()=>{
+    if(!data.length)return;
+    const line=data.join('\n');data=[];
+    if(line==='[DONE]'){done=true;return}
+    let event;try{event=JSON.parse(line)}catch{fail(502,'MODEL_PARSE：百炼流式响应格式异常')}
+    if(event.error)fail(502,'MODEL_HTTP：百炼返回流式错误');
+    if(event.usage){usage=event.usage;onUsage(usage)}
+    const c=event.choices?.[0],delta=c?.delta?.content;
+    if(c?.finish_reason)finish=c.finish_reason;
+    if(typeof delta==='string'&&delta.length){raw+=delta;if(raw.length>150000)fail(502,'MODEL_PARSE：模型响应过长');if(!announced){announced=true;onContent()}}
+  };
+  const consume=line=>{line=line.replace(/\r$/,'');if(!line)flush();else if(line.startsWith('data:'))data.push(line.slice(5).replace(/^ /,''))};
   try{
-    const res=await fetch(url,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:PROMPT}]}],max_tokens:8192,temperature:0.1,stream:false,enable_thinking:false}),signal:abort.signal});
+    while(!done){const r=await reader.read();if(r.done)break;size+=r.value.byteLength;if(size>MAX_STREAM_BYTES)fail(502,'MODEL_PARSE：流式响应超过限制');
+      buffer+=decoder.decode(r.value,{stream:true});
+      let at;while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);consume(line);if(done)break}
+    }
+    if(!done){buffer+=decoder.decode();if(buffer)consume(buffer);flush()}
+  }finally{try{await reader.cancel()}catch{}reader.releaseLock()}
+  if(finish==='length')fail(502,'Model output exceeded token limit; try a cropped drawing');
+  if(finish!=='stop')fail(502,'MODEL_PARSE：百炼输出未完整结束，请重新验证额度');
+  return {raw,usage};
+}
+async function modelRequest(env,url,b,i,id,abort,report){
+  let usage={},state='failed',stage='MODEL_CONNECT';
+  const timer=setTimeout(()=>abort.abort(),MODEL_TIMEOUT_MS);
+  try{
+    const res=await fetch(url,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:PROMPT}]}],max_tokens:8192,temperature:0.1,stream:true,stream_options:{include_usage:true},enable_thinking:false}),signal:abort.signal});
     stage='MODEL_HTTP';
     if(!res.ok){
-      // Provider errors may include request data; only expose status and simple code, not raw text.
       let code='';try{const e=await res.json(),c=e?.error?.code||e?.code;if(typeof c==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(c))code=' / '+c}catch{}
+      if(abort.signal.aborted)throw Error('aborted');
       fail(502,'百炼服务拒绝请求 (HTTP '+res.status+code+')；请核对模型额度、密钥及接入地址')
     }
-    stage='MODEL_PARSE';const r=await res.json();usage=r.usage||{};
-    if(r.choices?.[0]?.finish_reason==='length')fail(502,'Model output exceeded token limit; try a cropped drawing');
-    const result=decodeOutput(r.choices?.[0]?.message?.content);state='ok';
-    return json({result,model:MODEL,requestId:id,remaining:Math.max(0,i.max_calls-i.used-1),usage:{input:usage.prompt_tokens??null,output:usage.completion_tokens??null}})
+    stage='MODEL_STREAM';report('connected');let raw;
+    if((res.headers.get('Content-Type')||'').includes('text/event-stream')){
+      const r=await readModelStream(res,u=>{usage=u},()=>report('generating'));raw=r.raw;
+    }else{
+      const r=await res.json();usage=r.usage||{};
+      if(r.choices?.[0]?.finish_reason==='length')fail(502,'Model output exceeded token limit; try a cropped drawing');
+      raw=r.choices?.[0]?.message?.content;
+    }
+    stage='MODEL_PARSE';const result=decodeOutput(raw);state='ok';
+    return {result,model:MODEL,requestId:id,remaining:Math.max(0,i.max_calls-i.used-1),usage:{input:usage.prompt_tokens??null,output:usage.completion_tokens??null}}
   }catch(e){
     if(e.status)throw e;
-    if(abort.signal.aborted)fail(504,'MODEL_TIMEOUT：百炼连接或响应超过90秒；本次请求可能已经消耗额度');
+    if(abort.signal.aborted)fail(504,'MODEL_TIMEOUT ('+stage+')：5分钟内未完成或连接已取消；本次请求可能已经消耗额度');
     if(stage==='MODEL_CONNECT')fail(502,'MODEL_CONNECT：Cloudflare 无法与百炼 API 建立连接；检查北京接入地址及网络');
-    if(stage==='MODEL_PARSE')fail(502,'MODEL_PARSE：百炼响应不是有效 JSON；请联系管理员');
+    if(stage==='MODEL_STREAM'||stage==='MODEL_PARSE')fail(502,'MODEL_PARSE：百炼响应解析或传输失败；请联系管理员');
     fail(502,'MODEL_HTTP：百炼 HTTP 请求异常；请联系管理员')
   }finally{
     clearTimeout(timer);
     try{await env.DB.prepare('UPDATE attempts SET status=?,input_tokens=?,output_tokens=? WHERE id=?').bind(state,usage.prompt_tokens??null,usage.completion_tokens??null,id).run()}catch{/* reservation remains charged */}
   }
 }
+
 async function admin(req,env,path){
   await checkAdmin(req,env);
   if(path==='/admin/diagnose'&&req.method==='GET'){

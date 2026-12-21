@@ -45,6 +45,37 @@ console.log('Worker: daily cap and conservative failed-call reservation passed')
 
 let k=await create(1);globalThis.fetch=async()=>{upstream++;throw Error('private-secret-should-not-leak')};
 let network=await call('/analyze',k.code,requestData);assert.equal(network.status,502);assert.match((await network.json()).error,/MODEL_CONNECT/);
-const diag=await (await call('/admin/diagnose',env.ADMIN_TOKEN)).json();assert.equal(diag.revision,'0.4.2');assert.equal(diag.database,true);assert.equal(diag.provider,'dashscope.aliyuncs.com');assert(!JSON.stringify(diag).includes(env.DASHSCOPE_API_KEY));
+const diag=await (await call('/admin/diagnose',env.ADMIN_TOKEN)).json();assert.equal(diag.revision,'0.4.3');assert.equal(diag.database,true);assert.equal(diag.provider,'dashscope.aliyuncs.com');assert(!JSON.stringify(diag).includes(env.DASHSCOPE_API_KEY));
 assert.equal((await call('/admin/diagnose','invalid')).status,401);
 console.log('Worker: explicit provider failure stage, admin-only no-cost diagnostics passed');
+
+env.TOTAL_CAP='20';
+const sample={dimensions:[],walls:[],rooms:[{name:'卧室'}],openings:[],outlines:[]},raw=JSON.stringify(sample);
+const encoder=new TextEncoder();
+function sse(events){
+  const body=events.map(e=>'data: '+(e==='[DONE]'?e:JSON.stringify(e))+'\r\n\r\n').join('');
+  const bytes=encoder.encode(body);let offset=0;
+  return new Response(new ReadableStream({pull(c){if(offset>=bytes.length)return c.close();c.enqueue(bytes.slice(offset,offset+=7))}}),{headers:{'Content-Type':'text/event-stream'}});
+}
+let streamed=0;
+globalThis.fetch=async(url,opts)=>{
+  streamed++;const p=JSON.parse(opts.body);assert.equal(p.model,'qwen3-vl-plus');assert.equal(p.stream,true);assert.equal(p.stream_options.include_usage,true);assert.equal(p.max_tokens,8192);
+  return sse([{choices:[{delta:{content:raw.slice(0,31)},finish_reason:null}]},{choices:[{delta:{content:raw.slice(31)},finish_reason:null}]},{choices:[{delta:{},finish_reason:'stop'}]},{choices:[],usage:{prompt_tokens:51,completion_tokens:27}},'[DONE]'])
+};
+let l=await create(1);let progressive=await call('/analyze',l.code,{...requestData,progress:true});
+assert.equal(progressive.status,200);assert.match(progressive.headers.get('Content-Type'),/ndjson/);
+let events=(await progressive.text()).trim().split('\n').map(JSON.parse);
+assert.equal(events[0].type,'progress');assert(events.some(e=>e.phase==='connected'));assert(events.some(e=>e.phase==='generating'));
+assert.deepEqual(events.at(-1).result,sample);assert.deepEqual(events.at(-1).usage,{input:51,output:27});
+assert.equal(sqlite.prepare('SELECT status FROM attempts WHERE invite_id=?').get(l.id).status,'ok');
+assert.equal((await call('/analyze',l.code,{...requestData,progress:true})).status,429);
+globalThis.fetch=async()=>{streamed++;return sse([{choices:[{delta:{content:raw},finish_reason:null}]}])};
+let m=await create(1);let partial=await call('/analyze',m.code,{...requestData,progress:true});
+let failed=(await partial.text()).trim().split('\n').map(JSON.parse).at(-1);
+assert.equal(failed.type,'error');assert.match(failed.error,/未完整结束/);assert.equal(sqlite.prepare('SELECT status FROM attempts WHERE invite_id=?').get(m.id).status,'failed');
+assert.equal(streamed,2);
+globalThis.fetch=async()=>{streamed++;return new Response(JSON.stringify({error:{code:'InvalidApiKey',message:'secret should not leak'}}),{status:401})};
+let n=await create(1);let denied=(await (await call('/analyze',n.code,{...requestData,progress:true})).text()).trim().split('\n').map(JSON.parse).at(-1);
+assert.equal(denied.type,'error');assert.match(denied.error,/401 \/ InvalidApiKey/);assert(!denied.error.includes('secret should not leak'));
+assert.equal(streamed,3);
+console.log('Worker: fragmented UTF-8 SSE, progress events, complete response, usage audit, truncated response rejection, no retry, safe provider errors passed');

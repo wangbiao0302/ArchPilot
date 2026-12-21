@@ -55,8 +55,24 @@ function normalize(raw,base){
   m.aiNotes=notes;return m
 }
 function endpoint(v){let u;try{u=new URL(v)}catch{throw Error('请输入有效的后端 HTTPS 地址')};if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/'||!u.hostname.endsWith('.workers.dev'))throw Error('仅允许 Cloudflare Workers 的 HTTPS 根地址');return u.origin}
-async function request(url,path,code,data){
-  let r=await fetch(endpoint(url)+path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+code,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(115000)});
+async function request(url,path,code,data,onProgress){
+  const isAnalysis=path==='/analyze'&&!!data;
+  let r=await fetch(endpoint(url)+path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+code,'Content-Type':'application/json'},body:data?JSON.stringify(isAnalysis?{...data,progress:true}:data):undefined,cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(isAnalysis?330000:15000)});
+  if(r.ok&&(r.headers.get('Content-Type')||'').includes('application/x-ndjson')){
+    const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='',size=0,result=null;
+    try{
+      while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>400000)throw Error('后端返回内容过长');
+        buffer+=decoder.decode(value,{stream:true});let at;
+        while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);if(!line.trim())continue;
+          const event=JSON.parse(line);if(event.type==='progress')onProgress?.(event);
+          else if(event.type==='error')throw Error(event.error||'识别失败');
+          else if(event.type==='result')result=event;
+        }
+      }
+      buffer+=decoder.decode();if(buffer.trim()||!result)throw Error('识别连接意外结束，请核对额度');
+      return result;
+    }finally{try{await reader.cancel()}catch{}reader.releaseLock()}
+  }
   let j;try{j=await r.json()}catch{throw Error('后端返回异常 (HTTP '+r.status+')')};if(!r.ok)throw Error(j.error||'HTTP '+r.status);return j
 }
 const api={normalize,request,endpoint};if(typeof module!=='undefined')module.exports=api;else root.ArchAI=api
