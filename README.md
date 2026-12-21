@@ -4,7 +4,7 @@
 
 ArchPilot is an independent research prototype exploring how architectural domain knowledge can help convert raster residential floor plans into editable geometry, meaningful room boundaries, and explicit area calculations. It combines computational geometry, classical computer vision, wall-axis priors, and an interactive human-in-the-loop workflow.
 
-**Current version: V0.4 — Invitation-gated multimodal AI integration (experimental, live verification pending)**
+**Current version: V0.5.1 — local dimension evidence and partial-geometry verification (experimental)**
 
 > Research prototype, not a production AI model or a certified floor-area survey. The E138 example is visually assisted and reviewed; it is not the output of an end-to-end automatic recognition pipeline.
 
@@ -115,3 +115,14 @@ The live workflow now suggests an editable image ROI, sends a cropped drawing fo
 Run `node tests/test_hybrid.js` for a two-room synthetic fixture; run `python scripts/benchmark_hybrid.py` (Pillow + Node) for an E138 pixel-band benchmark. With previously reviewed scale and ROI, the pixel method detects 42 wall-band candidates, 34 of which match a reviewed band within 7 px axis distance and at least 50% overlap of the shorter segment (not a one-to-one accuracy metric); it alone closes only one region. Providing reviewed semantics as **oracle inputs**, not model outputs, tests the correction pipeline and yields 16 candidate rooms, 9 with wall/closure evidence. This does not validate automatic segmentation or Qwen accuracy. The new D125 drawing has not yet been tested on its full-resolution source. The previous reviewed E138 example is unchanged.
 
 The new request profile caps output at 4096 tokens, uses the existing invitation controls, one reserved call, streaming and no automatic retries. Deploy the updated single-file Worker and refresh GitHub Pages. Older clients continue using the original profile. No keys or codes in the public site.
+
+### V0.5.1 — local dimension recognition and safe partial reconstruction
+
+- Local axis-aligned dimension lines: detect exterior straight strokes, perpendicular extension-line ticks, reject internal chain ticks, read printed digits with a small bitmap-template matcher, cross-check at least three references across both axes. Numeric proposals remain editable and must be confirmed against the original numeral strip. No API or quota required. Accurate OCR is not guaranteed; missing/ambiguous data are left blank.
+- Expanded vertical focus margin retains lower dimension chains. Upload preserves source resolution up to 2400 pixels.
+- Pixel-supported collinear gap closures are virtual topology, not walls or classified door/windows. Semantic boxes lacking actual closed geometry are only hints; their areas are excluded and DXF exports them on VIRTUAL_ROOM without area labels. Unclassified local areas are also excluded until classified. Human-confirmed room boundaries can be counted.
+- Local re-evaluation of an adopted hybrid project with confirmed dimensions requires no second AI request. It remains experimental.
+- One private D125 marketing plan (1392 × 2048 pixels, not included in the public repository): local method detected 4 total dimension references (7500, 9000, 13500, 14400 mm), all correct against visual inspection; 15.74255 and 15.73599 mm/px, maximum reference residual 0.123%, X/Y difference 0.042%. Local extraction produced 40 wall hypotheses and 10 virtual gap continuations; **only one closed unclassified component (bay window), not a complete reconstruction**. No room or suite total is reported from this run. This is a single-image feasibility test, not a measured general accuracy rate.
+- Existing V0.5 Cloudflare backend remains compatible; no Worker or secret changes needed.
+
+Run `node tests/test_dimensions.js` for synthetic invariants, or `python scripts/benchmark_dimensions.py /path/to/your-image.webp` locally for a new plan. The benchmark does not upload the image.

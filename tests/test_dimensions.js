@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),D=require('../src/dimensions'),H=require('../src/hybrid'),A=require('../src/architecture'),C=require('../src/core');
+const width=600,height=800,m={width,height,scaleX:null,scaleY:null,calibration:[],rooms:[],walls:[],openings:[],outlines:[]};
+const p=new Uint8ClampedArray(width*height*4).fill(255);
+const rect=(x,y,X,Y)=>{for(let j=y;j<=Y;j++)for(let i=x;i<=X;i++)for(let c=0;c<3;c++)p[(j*width+i)*4+c]=0};
+rect(100,100,500,100);rect(100,94,100,106);rect(500,94,500,106);
+rect(60,150,60,650);rect(54,150,66,150);rect(54,650,66,650);
+let a=D.detect(p,m,{wallBounds:[100,150,500,650],roi:[0,0,width,height]});
+assert(a.some(x=>x.axis==='x'&&Math.abs(x.len-400)<4));assert(a.some(x=>x.axis==='y'&&Math.abs(x.len-500)<4));assert(a.every(x=>x.suggestedMm===null),'blank lines must not imply scale');
+let x=a.find(x=>x.axis==='x'),y=a.find(x=>x.axis==='y');
+let c=D.calibrate([{...x,mm:4000},{...y,mm:5000}],m);assert.equal(c.scaleLocked,true);assert(!A.scaleCheck(c).warning);
+assert.throws(()=>D.calibrate([{...x,mm:4000}],m),/横向/);
+assert.throws(()=>D.calibrate([{...x,mm:4000},{...y,mm:7000}],m),/不一致/);
+let hint={id:'H',name:'hint',kind:'卧室',geometryEvidence:'hint',points:[[10,10],[40,10],[40,40],[10,40]],method:'AI 语义'};
+let h={...c,rooms:[hint],hybridQuality:{complete:false}};assert.equal(A.stats(h).usable,null);assert(C.dxf(h).includes('unverified'));assert(!C.dxf(h).includes('hint 0.09 m2'));
+console.log('Dimension endpoints, no fabricated OCR or scale, two-axis verification, rejection and hint-area gate passed.');
