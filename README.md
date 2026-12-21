@@ -4,18 +4,25 @@
 
 ArchPilot is an independent research prototype exploring how architectural domain knowledge can help convert raster residential floor plans into editable geometry, meaningful room boundaries, and explicit area calculations. It combines computational geometry, classical computer vision, wall-axis priors, and an interactive human-in-the-loop workflow.
 
-**Current version: V0.3 — Axis-based reconstruction and area accounting**
+**Current version: V0.4 — Invitation-gated multimodal AI integration (experimental, live verification pending)**
 
 > Research prototype, not a production AI model or a certified floor-area survey. The E138 example is visually assisted and reviewed; it is not the output of an end-to-end automatic recognition pipeline.
 
 ## Try it
 
-- **Interactive browser demo:** [docs/demo.html](docs/demo.html) — download the raw HTML and open it in a modern browser. No installation, API key, server or network required. The current interface is in Chinese; see the English quick-start below.
+- **Interactive browser demo:** [docs/demo.html](docs/demo.html) — download the raw HTML and open it in a modern browser. No installation, API key, server or network required for the reviewed example and manual tools. Live AI is optional and requires a deployed backend and invitation. The current interface is in Chinese; see the English quick-start below.
 - **Project overview:** [docs/index.html](docs/index.html) (static page prepared for GitHub Pages).
 - **Example DXF:** [examples/e138/reconstruction.dxf](examples/e138/reconstruction.dxf).
 - **Area schedule:** [examples/e138/areas.csv](examples/e138/areas.csv).
 
 ![E138 reviewed reconstruction with suite boundaries](docs/e138-preview.jpg)
+
+## V0.4: Optional live AI
+- Public demo: free reviewed sample, manual editing, rule-based reconstruction, areas and DXF.
+- Authorized AI: Qwen3-VL-Plus reads the current image, extracts dimension references, wall rectangles, openings, semantic room polygons and suite-axis hypotheses. The geometry engine rejects malformed and overlapping room candidates and checks dimensional consistency. Users explicitly review and accept a candidate; uncertain scale remains uncalibrated.
+- No API key in the webpage, repository, or invitation. Worker reserves one attempt atomically in D1 before requesting Qwen. Default per-invite 10 calls / 30 days, daily 30, lifetime 50. Revocation, short cooldown, duplicate image cooldown and bounded JPEG size/output tokens. These are **request caps, not a guaranteed monetary or provider-token cap**. Enable provider-side free-quota-only stopping where supported.
+- Only the deployed backend URL goes in the webpage. Administrator creates invitations privately via the Worker /admin page. See [deployment instructions](backend/DEPLOY_ZH.md).
+- All live accuracy claims are pending real-provider and multi-floorplan tests. The E138 sample is still a reviewed visual reconstruction.
 
 ## Motivation and research question
 
@@ -32,7 +39,7 @@ The key design decision is to encode architectural knowledge rather than treat e
 5. **Area accounting:** separate room interior area from the independent suite-axis outline; apply explicit balcony and excluded-zone coefficients under the project convention.
 6. **Verification/export:** inspect overlap and calibration inconsistencies, retain the existing reviewed example when automatic completeness is too low, export layered DXF and CSV.
 
-The current implementation uses deterministic heuristics. It does **not** yet implement a learned segmentation model, OCR, a language-model agent, or automatic semantic room labelling.
+The V0.3 baseline uses deterministic heuristics. V0.4 adds an optional Qwen3-VL-Plus structured candidate extraction pipeline, server-side invitation authorization, and architectural geometry validation. It is not a trained segmentation model or an independently validated autonomous agent. The live provider path has not yet been tested using a real key.
 
 ## Case study: E138 residential layout
 
@@ -67,6 +74,8 @@ Requires Node.js and Python 3 (standard library for building the HTML).
 ```bash
 node tests/test_architecture.js
 node tests/test_ui_mock.js
+node tests/test_ai.js
+node tests/test_worker.mjs # Node 22.13+ with node:sqlite
 python scripts/build_demo.py
 node scripts/export_example.js
 ```
