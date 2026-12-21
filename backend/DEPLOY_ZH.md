@@ -35,3 +35,6 @@
 官方文档：
 - https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/
 - https://developers.cloudflare.com/d1/get-started/
+
+## V0.4.1 诊断修订
+数据库预扣与确认改用 D1 batch 同一事务核对唯一请求 ID，保留全部限额。后台显示成功、失败和未确认数量；健康接口 revision 为 0.4.1。升级只需替换 Worker 代码并重新部署，不需要重建数据库或修改密钥。旧的未确认请求保守计入额度。

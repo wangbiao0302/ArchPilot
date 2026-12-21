@@ -3,8 +3,12 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker,{jpegSize} from '../backend/worker.mjs';
 const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../backend/schema.sql',import.meta.url),'utf8'));
-const DB={prepare(sql){return {bind(...args){return wrap(sql,args)},...wrap(sql,[])}}};
-function wrap(sql,args){return {async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}}},async first(){return sqlite.prepare(sql).get(...args)},async all(){return {results:sqlite.prepare(sql).all(...args)}}}}
+// Batch executes in one transaction, simulating D1. Deliberately report changes=0 on
+// every write to verify that reservation admission uses the actual written row.
+const DB={prepare(sql){return {bind(...args){return wrap(sql,args)},...wrap(sql,[])}},async batch(stmts){
+  sqlite.exec('BEGIN');try{const rows=[];for(const s of stmts)rows.push(s.execute());sqlite.exec('COMMIT');return rows}catch(e){sqlite.exec('ROLLBACK');throw e}
+}};
+function wrap(sql,args){return {execute(){if(/^SELECT/i.test(sql))return {success:true,results:sqlite.prepare(sql).all(...args),meta:{changes:0}};sqlite.prepare(sql).run(...args);return {success:true,results:[],meta:{changes:0}}},async run(){return this.execute()},async first(){return sqlite.prepare(sql).get(...args)},async all(){return {results:sqlite.prepare(sql).all(...args)}}}}
 const env={DB,ADMIN_TOKEN:'administrator-test-token-not-real',AI_ENABLED:'false',DASHSCOPE_API_KEY:'dummy-api-key-not-real',TOTAL_CAP:'3',DAILY_CAP:'30'};
 const base='https://archpilot.example.workers.dev';
 const call=(path,code,data,origin)=>worker.fetch(new Request(base+path,{method:data?'POST':'GET',headers:{...(code?{Authorization:'Bearer '+code}:{}),...(origin?{Origin:origin}:{}),'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined}),env);
@@ -24,12 +28,12 @@ const bytes=Uint8Array.from([255,216,255,192,0,11,8,0,100,0,100,1,1,17,0,255,217
 const img='data:image/jpeg;base64,'+Buffer.from(bytes).toString('base64');
 const requestData={image:img};let r=await call('/analyze',a.code,requestData);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).remaining,0);
 assert.equal((await call('/analyze',a.code,requestData)).status,429);
-let concurrent=await Promise.all([call('/analyze',b.code,requestData),call('/analyze',b.code,requestData)]);assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,429]);
+let concurrent=await Promise.all([call('/analyze',b.code,requestData),call('/analyze',b.code,requestData)]);assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,429]);assert.match((await concurrent.find(r=>r.status===429).json()).error,/同一图片/);
 await call('/admin/revoke',env.ADMIN_TOKEN,{id:c.id});assert.equal((await call('/analyze',c.code,requestData)).status,403);
 r=await call('/analyze',d.code,requestData);assert.equal(r.status,200);
-let e=await create();assert.equal((await call('/analyze',e.code,requestData)).status,429);assert.equal(upstream,3);
+let e=await create();let capped=await call('/analyze',e.code,requestData);assert.equal(capped.status,429);assert.match((await capped.json()).error,/累计/);assert.equal(upstream,3);
 let f=await create();sqlite.prepare('UPDATE invites SET expires_at=0 WHERE id=?').run(f.id);assert.equal((await call('/access',f.code)).status,403);
-let list=await (await call('/admin/invites', env.ADMIN_TOKEN)).json();assert.equal(list.stats.calls,3);assert.equal(list.stats.input_tokens,30);assert(!JSON.stringify(list).includes(a.code));
+let list=await (await call('/admin/invites', env.ADMIN_TOKEN)).json();assert.equal(list.stats.calls,3);assert.equal(list.stats.ok,3);assert.equal(list.stats.reserved,0);assert.equal(list.stats.input_tokens,30);assert(!JSON.stringify(list).includes(a.code));
 console.log('Worker: disabled mode, missing/invalid/revoked/expired invitation, admin protection, CORS, JPEG validation, concurrent reservation, no repeat calls, lifetime limit, usage audit passed');
 env.TOTAL_CAP='10';env.DAILY_CAP='3';
 let g=await create();assert.equal((await call('/analyze',g.code,requestData)).status,429);assert.equal(upstream,3);

@@ -11,7 +11,7 @@ Return arrays even if empty. Limit to 12 dimensions, 140 walls, 50 rooms, 80 ope
 
 export const ADMIN_HTML=String.raw`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ArchPilot 邀请码管理</title><style>body{font:15px system-ui;background:#edf2ed;color:#173d32;margin:32px auto;max-width:760px;padding:16px}section{background:white;padding:20px;border-radius:12px;margin:14px 0}input,button{font:inherit;padding:10px;margin:5px 0;border:1px solid #b5c8b9;border-radius:6px}button{background:#173d32;color:white;cursor:pointer}label{display:block}input{max-width:95%}pre{white-space:pre-wrap;overflow-wrap:anywhere}li{margin:10px 0}</style><h1>ArchPilot 邀请码管理</h1><section><label>管理员 Token（仅当前页面内存）</label><input id="token" type="password" autocomplete="off" placeholder="ADMIN_TOKEN"><button id="refresh">查看额度与邀请码</button><pre id="status" role="status"></pre></section><section><h2>创建邀请码</h2><label>备注 <input id="label" maxlength="80" placeholder="例如 HKU review"></label><label>允许识别次数 <input id="calls" type="number" min="1" max="50" value="10"></label><label>有效天数 <input id="days" type="number" min="1" max="90" value="30"></label><button id="create">创建</button><pre id="code"></pre><p>邀请码只显示一次，请复制并私下发送。不要上传到 GitHub。</p></section><section><h2>已有邀请码</h2><ul id="list"></ul></section><script>
 const $=id=>document.getElementById(id);async function call(path,data){let r=await fetch(path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+$('token').value,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,cache:'no-store'});let j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j}
-async function refresh(){try{let x=await call('/admin/invites');$('status').textContent='AI '+(x.enabled?'启用':'停用')+' · 已预扣 '+x.stats.calls+'/'+x.totalCap+' 次 · 每日上限 '+x.dailyCap+' 次\n已报告 Token：'+x.stats.input_tokens+' 输入 / '+x.stats.output_tokens+' 输出';$('list').replaceChildren();for(let i of x.invites){let li=document.createElement('li');li.textContent=i.label+' · '+i.used+'/'+i.max_calls+' 次 · '+new Date(i.expires_at).toLocaleDateString()+' · '+(i.revoked?'已撤销':'有效期内可用')+' ';if(!i.revoked){let b=document.createElement('button');b.textContent='撤销';b.onclick=async()=>{try{await call('/admin/revoke',{id:i.id});await refresh()}catch(e){$('status').textContent=e.message}};li.append(b)}$('list').append(li)}}catch(e){$('status').textContent=e.message}}
+async function refresh(){try{let x=await call('/admin/invites');$('status').textContent='AI '+(x.enabled?'启用':'停用')+' · 已预扣 '+x.stats.calls+'/'+x.totalCap+' 次 · 每日上限 '+x.dailyCap+' 次\n已报告 Token：'+x.stats.input_tokens+' 输入 / '+x.stats.output_tokens+' 输出\n成功 '+(x.stats.ok??0)+' / 失败 '+(x.stats.failed??0)+' / 未确认 '+(x.stats.reserved??0);$('list').replaceChildren();for(let i of x.invites){let li=document.createElement('li');li.textContent=i.label+' · '+i.used+'/'+i.max_calls+' 次 · '+new Date(i.expires_at).toLocaleDateString()+' · '+(i.revoked?'已撤销':'有效期内可用')+' ';if(!i.revoked){let b=document.createElement('button');b.textContent='撤销';b.onclick=async()=>{try{await call('/admin/revoke',{id:i.id});await refresh()}catch(e){$('status').textContent=e.message}};li.append(b)}$('list').append(li)}}catch(e){$('status').textContent=e.message}}
 $('refresh').onclick=refresh;$('create').onclick=async()=>{try{let x=await call('/admin/invites',{label:$('label').value,maxCalls:Number($('calls').value),days:Number($('days').value)});$('code').textContent=x.code;await refresh()}catch(e){$('status').textContent=e.message}};
 </script></html>`;
 
@@ -85,9 +85,30 @@ AND NOT EXISTS(SELECT 1 FROM attempts WHERE invite_id=invites.id AND created_at>
 AND NOT EXISTS(SELECT 1 FROM attempts WHERE invite_id=invites.id AND image_hash=? AND created_at>?)`;
 async function reserve(env,i,hash,now){
   const id=crypto.randomUUID(),day=Math.floor(now/86400000)*86400000;
-  const result=await env.DB.prepare(RESERVE_SQL).bind(id,hash,now,i.id,now,day,bound(env.DAILY_CAP,30,100),bound(env.TOTAL_CAP,50,500),now-10000,hash,now-60000).run();
-  if(result.meta.changes!==1)fail(429,'Invitation/global limit reached or request repeated too quickly');
-  return id
+  const daily=bound(env.DAILY_CAP,30,100),total=bound(env.TOTAL_CAP,50,500);
+  // Read the uniquely generated reservation ID inside the same D1 transaction.
+  // Do not depend on write-count metadata, which can differ by adapter.
+  const [write,proof]=await env.DB.batch([
+    env.DB.prepare(RESERVE_SQL).bind(id,hash,now,i.id,now,day,daily,total,now-10000,hash,now-60000),
+    env.DB.prepare('SELECT id FROM attempts WHERE id=? AND invite_id=?').bind(id,i.id)
+  ]);
+  if(write.success!==true||proof.success!==true||!Array.isArray(proof.results))fail(503,'Database reservation could not be confirmed; no model call made');
+  if(proof.results.length===1&&proof.results[0].id===id)return id;
+  // These diagnostic reads do not grant access; the atomic reservation above is the only gate.
+  const q=await env.DB.prepare(`SELECT revoked,expires_at,max_calls,
+    (SELECT COUNT(*) FROM attempts WHERE invite_id=invites.id) AS used,
+    (SELECT COUNT(*) FROM attempts WHERE created_at>=?) AS daily_used,
+    (SELECT COUNT(*) FROM attempts) AS total_used,
+    (SELECT MAX(created_at) FROM attempts WHERE invite_id=invites.id) AS last_call,
+    (SELECT MAX(created_at) FROM attempts WHERE invite_id=invites.id AND image_hash=?) AS last_image
+    FROM invites WHERE id=?`).bind(day,hash,i.id).first();
+  if(!q||q.revoked||q.expires_at<=now)fail(403,'邀请码已撤销或过期');
+  if(q.used>=q.max_calls)fail(429,'邀请码使用次数已用完');
+  if(q.total_used>=total)fail(429,'全站累计调用上限已达到');
+  if(q.daily_used>=daily)fail(429,'全站每日调用上限已达到');
+  if(q.last_image!=null&&q.last_image>now-60000)fail(429,'同一图片请求过于频繁，请等待至少60秒再试');
+  if(q.last_call!=null&&q.last_call>now-10000)fail(429,'请求过于频繁，请等待至少10秒再试');
+  fail(503,'数据库未确认预扣，请联系管理员；本次未调用模型')
 }
 function decodeOutput(raw){
   if(typeof raw!=='string'||raw.length>150000)fail(502,'Unexpected model output');
@@ -103,7 +124,11 @@ async function analyze(req,env){
   let usage={},state='failed';
   try{
     const res=await fetch(url,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:PROMPT}]}],max_tokens:8192,temperature:0.1,stream:false,enable_thinking:false}),signal:AbortSignal.timeout(90000)});
-    if(!res.ok)fail(502,'Model service rejected request (HTTP '+res.status+'); check provider quota and configuration');
+    if(!res.ok){
+      // Provider errors may include request data; only expose status and simple code, not raw text.
+      let code='';try{const e=await res.json(),c=e?.error?.code||e?.code;if(typeof c==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(c))code=' / '+c}catch{}
+      fail(502,'百炼服务拒绝请求 (HTTP '+res.status+code+')；请核对模型额度、密钥及接入地址')
+    }
     const r=await res.json();usage=r.usage||{};
     if(r.choices?.[0]?.finish_reason==='length')fail(502,'Model output exceeded token limit; try a cropped drawing');
     const result=decodeOutput(r.choices?.[0]?.message?.content);state='ok';
@@ -116,7 +141,7 @@ async function admin(req,env,path){
   await checkAdmin(req,env);
   if(path==='/admin/invites'&&req.method==='GET'){
     const rows=await env.DB.prepare('SELECT id,label,max_calls,expires_at,revoked,(SELECT COUNT(*) FROM attempts WHERE invite_id=invites.id) AS used FROM invites ORDER BY expires_at DESC LIMIT 100').all();
-    const stats=await env.DB.prepare('SELECT COUNT(*) AS calls,COALESCE(SUM(input_tokens),0) AS input_tokens,COALESCE(SUM(output_tokens),0) AS output_tokens FROM attempts').first();
+    const stats=await env.DB.prepare(`SELECT COUNT(*) AS calls,COALESCE(SUM(input_tokens),0) AS input_tokens,COALESCE(SUM(output_tokens),0) AS output_tokens, COALESCE(SUM(status='reserved'),0) AS reserved, COALESCE(SUM(status='failed'),0) AS failed, COALESCE(SUM(status='ok'),0) AS ok FROM attempts`).first();
     return json({invites:rows.results,stats,enabled:config(env),dailyCap:bound(env.DAILY_CAP,30,100),totalCap:bound(env.TOTAL_CAP,50,500)})
   }
   if(req.method!=='POST')fail(405,'Method not allowed');
@@ -140,7 +165,7 @@ export default {async fetch(req,env){
     let res;
     if(path==='/admin'&&req.method==='GET')res=new Response(ADMIN_HTML,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
     else if(path.startsWith('/admin/'))res=await admin(req,env,path);
-    else if(path==='/health'&&req.method==='GET')res=json({enabled:config(env),model:MODEL});
+    else if(path==='/health'&&req.method==='GET')res=json({enabled:config(env),model:MODEL,revision:'0.4.1'});
     else if(path==='/access'&&req.method==='GET'){if(!config(env))fail(503,'Live AI disabled');let i=await findInvite(req,env);res=json({remaining:Math.max(0,i.max_calls-i.used),expiresAt:i.expires_at})}
     else if(path==='/analyze'&&req.method==='POST')res=await analyze(req,env);
     else fail(404,'Not found');
