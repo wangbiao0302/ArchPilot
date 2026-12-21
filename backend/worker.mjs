@@ -1,6 +1,6 @@
 import { PROMPT } from './prompt.mjs';
 import { ADMIN_HTML } from './admin.mjs';
-const MODEL='qwen3-vl-plus', MAX_BODY=2_850_000, MAX_IMAGE=2_000_000, MAX_SIDE=2000;
+const REVISION='0.4.2', MODEL='qwen3-vl-plus', MAX_BODY=2_850_000, MAX_IMAGE=2_000_000, MAX_SIDE=2000;
 const SECRET_RE=/^[A-Za-z0-9_-]{24,128}$/;
 const enc=new TextEncoder();
 const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
@@ -71,14 +71,18 @@ AND NOT EXISTS(SELECT 1 FROM attempts WHERE invite_id=invites.id AND image_hash=
 async function reserve(env,i,hash,now){
   const id=crypto.randomUUID(),day=Math.floor(now/86400000)*86400000;
   const daily=bound(env.DAILY_CAP,30,100),total=bound(env.TOTAL_CAP,50,500);
-  // Read the uniquely generated reservation ID inside the same D1 transaction.
-  // Do not depend on write-count metadata, which can differ by adapter.
-  const [write,proof]=await env.DB.batch([
-    env.DB.prepare(RESERVE_SQL).bind(id,hash,now,i.id,now,day,daily,total,now-10000,hash,now-60000),
-    env.DB.prepare('SELECT id FROM attempts WHERE id=? AND invite_id=?').bind(id,i.id)
-  ]);
-  if(write.success!==true||proof.success!==true||!Array.isArray(proof.results))fail(503,'Database reservation could not be confirmed; no model call made');
-  if(proof.results.length===1&&proof.results[0].id===id)return id;
+  // The single conditional INSERT is the atomic quota gate. Verify the immutable
+  // unique ID in a subsequent session read, not batch/write-count metadata.
+  // Missing/ambiguous proof fails closed, without calling the model.
+  let proof;
+  try {
+    const db=typeof env.DB.withSession==='function'?env.DB.withSession('first-primary'):env.DB;
+    await db.prepare(RESERVE_SQL).bind(id,hash,now,i.id,now,day,daily,total,now-10000,hash,now-60000).run();
+    proof=await db.prepare('SELECT id FROM attempts WHERE id=? AND invite_id=?').bind(id,i.id).first();
+  } catch(e) {
+    fail(503,'D1_PRECHECK：数据库预扣或确认失败；本次未调用模型');
+  }
+  if(proof?.id===id)return id;
   // These diagnostic reads do not grant access; the atomic reservation above is the only gate.
   const q=await env.DB.prepare(`SELECT revoked,expires_at,max_calls,
     (SELECT COUNT(*) FROM attempts WHERE invite_id=invites.id) AS used,
@@ -103,27 +107,47 @@ function decodeOutput(raw){
 }
 async function analyze(req,env){
   if(!config(env))fail(503,'Live AI is disabled; configure server secrets first');
-  const url=endpoint(env),i=await findInvite(req,env),b=await body(req);
+  const url=endpoint(env);let i,b;
+  try{i=await findInvite(req,env);b=await body(req)}catch(e){if(e.status)throw e;fail(503,'REQUEST_PRECHECK：邀请码或上传读取异常；本次未调用模型')}
   if(i.used>=i.max_calls)fail(429,'Invitation quota exhausted');
-  const bytes=imageBytes(b?.image),hash=await sha(bytes),id=await reserve(env,i,hash,Date.now());
-  let usage={},state='failed';
+  const bytes=imageBytes(b?.image);let hash,id;
+  try{hash=await sha(bytes);id=await reserve(env,i,hash,Date.now())}catch(e){if(e.status)throw e;fail(503,'D1_RESERVE：预扣检查异常；本次未调用模型')}
+  let usage={},state='failed',stage='MODEL_CONNECT';
+  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),90000);
   try{
-    const res=await fetch(url,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:PROMPT}]}],max_tokens:8192,temperature:0.1,stream:false,enable_thinking:false}),signal:AbortSignal.timeout(90000)});
+    const res=await fetch(url,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:PROMPT}]}],max_tokens:8192,temperature:0.1,stream:false,enable_thinking:false}),signal:abort.signal});
+    stage='MODEL_HTTP';
     if(!res.ok){
       // Provider errors may include request data; only expose status and simple code, not raw text.
       let code='';try{const e=await res.json(),c=e?.error?.code||e?.code;if(typeof c==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(c))code=' / '+c}catch{}
       fail(502,'百炼服务拒绝请求 (HTTP '+res.status+code+')；请核对模型额度、密钥及接入地址')
     }
-    const r=await res.json();usage=r.usage||{};
+    stage='MODEL_PARSE';const r=await res.json();usage=r.usage||{};
     if(r.choices?.[0]?.finish_reason==='length')fail(502,'Model output exceeded token limit; try a cropped drawing');
     const result=decodeOutput(r.choices?.[0]?.message?.content);state='ok';
     return json({result,model:MODEL,requestId:id,remaining:Math.max(0,i.max_calls-i.used-1),usage:{input:usage.prompt_tokens??null,output:usage.completion_tokens??null}})
+  }catch(e){
+    if(e.status)throw e;
+    if(abort.signal.aborted)fail(504,'MODEL_TIMEOUT：百炼连接或响应超过90秒；本次请求可能已经消耗额度');
+    if(stage==='MODEL_CONNECT')fail(502,'MODEL_CONNECT：Cloudflare 无法与百炼 API 建立连接；检查北京接入地址及网络');
+    if(stage==='MODEL_PARSE')fail(502,'MODEL_PARSE：百炼响应不是有效 JSON；请联系管理员');
+    fail(502,'MODEL_HTTP：百炼 HTTP 请求异常；请联系管理员')
   }finally{
+    clearTimeout(timer);
     try{await env.DB.prepare('UPDATE attempts SET status=?,input_tokens=?,output_tokens=? WHERE id=?').bind(state,usage.prompt_tokens??null,usage.completion_tokens??null,id).run()}catch{/* reservation remains charged */}
   }
 }
 async function admin(req,env,path){
   await checkAdmin(req,env);
+  if(path==='/admin/diagnose'&&req.method==='GET'){
+    const diag={revision:REVISION,enabled:config(env),provider:null,database:false,session:typeof env.DB?.withSession==='function',recent:[]};
+    try{diag.provider=new URL(endpoint(env)).hostname}catch{diag.provider='invalid'}
+    try{const db=typeof env.DB.withSession==='function'?env.DB.withSession('first-primary'):env.DB;
+      const row=await db.prepare('SELECT COUNT(*) AS calls FROM attempts').first();diag.database=Number.isInteger(row?.calls);
+      const q=await db.prepare('SELECT created_at,status,input_tokens,output_tokens FROM attempts ORDER BY created_at DESC LIMIT 5').all();diag.recent=q.results||[]
+    }catch{}
+    return json(diag)
+  }
   if(path==='/admin/invites'&&req.method==='GET'){
     const rows=await env.DB.prepare('SELECT id,label,max_calls,expires_at,revoked,(SELECT COUNT(*) FROM attempts WHERE invite_id=invites.id) AS used FROM invites ORDER BY expires_at DESC LIMIT 100').all();
     const stats=await env.DB.prepare(`SELECT COUNT(*) AS calls,COALESCE(SUM(input_tokens),0) AS input_tokens,COALESCE(SUM(output_tokens),0) AS output_tokens, COALESCE(SUM(status='reserved'),0) AS reserved, COALESCE(SUM(status='failed'),0) AS failed, COALESCE(SUM(status='ok'),0) AS ok FROM attempts`).first();
@@ -150,7 +174,7 @@ export default {async fetch(req,env){
     let res;
     if(path==='/admin'&&req.method==='GET')res=new Response(ADMIN_HTML,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
     else if(path.startsWith('/admin/'))res=await admin(req,env,path);
-    else if(path==='/health'&&req.method==='GET')res=json({enabled:config(env),model:MODEL,revision:'0.4.1'});
+    else if(path==='/health'&&req.method==='GET')res=json({enabled:config(env),model:MODEL,revision:REVISION});
     else if(path==='/access'&&req.method==='GET'){if(!config(env))fail(503,'Live AI disabled');let i=await findInvite(req,env);res=json({remaining:Math.max(0,i.max_calls-i.used),expiresAt:i.expires_at})}
     else if(path==='/analyze'&&req.method==='POST')res=await analyze(req,env);
     else fail(404,'Not found');

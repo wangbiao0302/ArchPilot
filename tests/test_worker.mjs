@@ -5,7 +5,7 @@ import worker,{jpegSize} from '../backend/worker.mjs';
 const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../backend/schema.sql',import.meta.url),'utf8'));
 // Batch executes in one transaction, simulating D1. Deliberately report changes=0 on
 // every write to verify that reservation admission uses the actual written row.
-const DB={prepare(sql){return {bind(...args){return wrap(sql,args)},...wrap(sql,[])}},async batch(stmts){
+const DB={withSession(policy){assert.equal(policy,'first-primary');return this},prepare(sql){return {bind(...args){return wrap(sql,args)},...wrap(sql,[])}},async batch(stmts){
   sqlite.exec('BEGIN');try{const rows=[];for(const s of stmts)rows.push(s.execute());sqlite.exec('COMMIT');return rows}catch(e){sqlite.exec('ROLLBACK');throw e}
 }};
 function wrap(sql,args){return {execute(){if(/^SELECT/i.test(sql))return {success:true,results:sqlite.prepare(sql).all(...args),meta:{changes:0}};sqlite.prepare(sql).run(...args);return {success:true,results:[],meta:{changes:0}}},async run(){return this.execute()},async first(){return sqlite.prepare(sql).get(...args)},async all(){return {results:sqlite.prepare(sql).all(...args)}}}}
@@ -42,3 +42,9 @@ let h=await create(1);assert.equal((await call('/analyze',h.code,requestData)).s
 assert.equal((await call('/analyze',h.code,requestData)).status,429);assert.equal(upstream,4);
 assert.equal(sqlite.prepare("SELECT status FROM attempts WHERE invite_id=?").get(h.id).status,'failed');
 console.log('Worker: daily cap and conservative failed-call reservation passed');
+
+let k=await create(1);globalThis.fetch=async()=>{upstream++;throw Error('private-secret-should-not-leak')};
+let network=await call('/analyze',k.code,requestData);assert.equal(network.status,502);assert.match((await network.json()).error,/MODEL_CONNECT/);
+const diag=await (await call('/admin/diagnose',env.ADMIN_TOKEN)).json();assert.equal(diag.revision,'0.4.2');assert.equal(diag.database,true);assert.equal(diag.provider,'dashscope.aliyuncs.com');assert(!JSON.stringify(diag).includes(env.DASHSCOPE_API_KEY));
+assert.equal((await call('/admin/diagnose','invalid')).status,401);
+console.log('Worker: explicit provider failure stage, admin-only no-cost diagnostics passed');

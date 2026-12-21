@@ -38,3 +38,6 @@
 
 ## V0.4.1 诊断修订
 数据库预扣与确认改用 D1 batch 同一事务核对唯一请求 ID，保留全部限额。后台显示成功、失败和未确认数量；健康接口 revision 为 0.4.1。升级只需替换 Worker 代码并重新部署，不需要重建数据库或修改密钥。旧的未确认请求保守计入额度。
+
+## V0.4.2 诊断更新
+原子条件 INSERT 保留所有限额，随后使用 D1 first-primary session（可用时）读取唯一请求 ID 证明写入成功；不依赖批处理元数据。管理后台增加不消耗模型额度的只读诊断，可检查配置和近期请求状态。前端报错区分 D1_PRECHECK、D1_RESERVE、MODEL_CONNECT、MODEL_HTTP、MODEL_PARSE、MODEL_TIMEOUT。仅公开安全的故障类别，不回传密钥或原始异常。升级只需重新粘贴并部署 worker-dashboard.mjs。

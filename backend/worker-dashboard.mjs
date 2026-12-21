@@ -9,13 +9,13 @@ openings: door or window with two endpoints.
 outlines: independently trace outer wall CENTRE lines for main suite 主体; separate balcony 阳台 at its axis; equipment and bay windows excluded from main outline, internal excluded holes use 排除. No overlaps between main and balcony. Do not invent an outline if unclear. 
 Return arrays even if empty. Limit to 12 dimensions, 140 walls, 50 rooms, 80 openings and 12 outlines, simplify polygons to at most 40 vertices. Notes max 5 short strings. Never output area calculations except explicitly printed grossArea. Do not claim results are verified.`;
 
-export const ADMIN_HTML=String.raw`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ArchPilot 邀请码管理</title><style>body{font:15px system-ui;background:#edf2ed;color:#173d32;margin:32px auto;max-width:760px;padding:16px}section{background:white;padding:20px;border-radius:12px;margin:14px 0}input,button{font:inherit;padding:10px;margin:5px 0;border:1px solid #b5c8b9;border-radius:6px}button{background:#173d32;color:white;cursor:pointer}label{display:block}input{max-width:95%}pre{white-space:pre-wrap;overflow-wrap:anywhere}li{margin:10px 0}</style><h1>ArchPilot 邀请码管理</h1><section><label>管理员 Token（仅当前页面内存）</label><input id="token" type="password" autocomplete="off" placeholder="ADMIN_TOKEN"><button id="refresh">查看额度与邀请码</button><pre id="status" role="status"></pre></section><section><h2>创建邀请码</h2><label>备注 <input id="label" maxlength="80" placeholder="例如 HKU review"></label><label>允许识别次数 <input id="calls" type="number" min="1" max="50" value="10"></label><label>有效天数 <input id="days" type="number" min="1" max="90" value="30"></label><button id="create">创建</button><pre id="code"></pre><p>邀请码只显示一次，请复制并私下发送。不要上传到 GitHub。</p></section><section><h2>已有邀请码</h2><ul id="list"></ul></section><script>
+export const ADMIN_HTML=String.raw`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ArchPilot 邀请码管理</title><style>body{font:15px system-ui;background:#edf2ed;color:#173d32;margin:32px auto;max-width:760px;padding:16px}section{background:white;padding:20px;border-radius:12px;margin:14px 0}input,button{font:inherit;padding:10px;margin:5px 0;border:1px solid #b5c8b9;border-radius:6px}button{background:#173d32;color:white;cursor:pointer}label{display:block}input{max-width:95%}pre{white-space:pre-wrap;overflow-wrap:anywhere}li{margin:10px 0}</style><h1>ArchPilot 邀请码管理</h1><section><label>管理员 Token（仅当前页面内存）</label><input id="token" type="password" autocomplete="off" placeholder="ADMIN_TOKEN"><button id="refresh">查看额度与邀请码</button><pre id="status" role="status"></pre><button id="diagnose">后端诊断（不消耗额度）</button><pre id="diagnostic" role="status"></pre></section><section><h2>创建邀请码</h2><label>备注 <input id="label" maxlength="80" placeholder="例如 HKU review"></label><label>允许识别次数 <input id="calls" type="number" min="1" max="50" value="10"></label><label>有效天数 <input id="days" type="number" min="1" max="90" value="30"></label><button id="create">创建</button><pre id="code"></pre><p>邀请码只显示一次，请复制并私下发送。不要上传到 GitHub。</p></section><section><h2>已有邀请码</h2><ul id="list"></ul></section><script>
 const $=id=>document.getElementById(id);async function call(path,data){let r=await fetch(path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+$('token').value,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,cache:'no-store'});let j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j}
 async function refresh(){try{let x=await call('/admin/invites');$('status').textContent='AI '+(x.enabled?'启用':'停用')+' · 已预扣 '+x.stats.calls+'/'+x.totalCap+' 次 · 每日上限 '+x.dailyCap+' 次\n已报告 Token：'+x.stats.input_tokens+' 输入 / '+x.stats.output_tokens+' 输出\n成功 '+(x.stats.ok??0)+' / 失败 '+(x.stats.failed??0)+' / 未确认 '+(x.stats.reserved??0);$('list').replaceChildren();for(let i of x.invites){let li=document.createElement('li');li.textContent=i.label+' · '+i.used+'/'+i.max_calls+' 次 · '+new Date(i.expires_at).toLocaleDateString()+' · '+(i.revoked?'已撤销':'有效期内可用')+' ';if(!i.revoked){let b=document.createElement('button');b.textContent='撤销';b.onclick=async()=>{try{await call('/admin/revoke',{id:i.id});await refresh()}catch(e){$('status').textContent=e.message}};li.append(b)}$('list').append(li)}}catch(e){$('status').textContent=e.message}}
-$('refresh').onclick=refresh;$('create').onclick=async()=>{try{let x=await call('/admin/invites',{label:$('label').value,maxCalls:Number($('calls').value),days:Number($('days').value)});$('code').textContent=x.code;await refresh()}catch(e){$('status').textContent=e.message}};
+$('diagnose').onclick=async()=>{try{let x=await call('/admin/diagnose');$('diagnostic').textContent=JSON.stringify(x,null,2)}catch(e){$('diagnostic').textContent=e.message}};$('refresh').onclick=refresh;$('create').onclick=async()=>{try{let x=await call('/admin/invites',{label:$('label').value,maxCalls:Number($('calls').value),days:Number($('days').value)});$('code').textContent=x.code;await refresh()}catch(e){$('status').textContent=e.message}};
 </script></html>`;
 
-const MODEL='qwen3-vl-plus', MAX_BODY=2_850_000, MAX_IMAGE=2_000_000, MAX_SIDE=2000;
+const REVISION='0.4.2', MODEL='qwen3-vl-plus', MAX_BODY=2_850_000, MAX_IMAGE=2_000_000, MAX_SIDE=2000;
 const SECRET_RE=/^[A-Za-z0-9_-]{24,128}$/;
 const enc=new TextEncoder();
 const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
@@ -86,14 +86,18 @@ AND NOT EXISTS(SELECT 1 FROM attempts WHERE invite_id=invites.id AND image_hash=
 async function reserve(env,i,hash,now){
   const id=crypto.randomUUID(),day=Math.floor(now/86400000)*86400000;
   const daily=bound(env.DAILY_CAP,30,100),total=bound(env.TOTAL_CAP,50,500);
-  // Read the uniquely generated reservation ID inside the same D1 transaction.
-  // Do not depend on write-count metadata, which can differ by adapter.
-  const [write,proof]=await env.DB.batch([
-    env.DB.prepare(RESERVE_SQL).bind(id,hash,now,i.id,now,day,daily,total,now-10000,hash,now-60000),
-    env.DB.prepare('SELECT id FROM attempts WHERE id=? AND invite_id=?').bind(id,i.id)
-  ]);
-  if(write.success!==true||proof.success!==true||!Array.isArray(proof.results))fail(503,'Database reservation could not be confirmed; no model call made');
-  if(proof.results.length===1&&proof.results[0].id===id)return id;
+  // The single conditional INSERT is the atomic quota gate. Verify the immutable
+  // unique ID in a subsequent session read, not batch/write-count metadata.
+  // Missing/ambiguous proof fails closed, without calling the model.
+  let proof;
+  try {
+    const db=typeof env.DB.withSession==='function'?env.DB.withSession('first-primary'):env.DB;
+    await db.prepare(RESERVE_SQL).bind(id,hash,now,i.id,now,day,daily,total,now-10000,hash,now-60000).run();
+    proof=await db.prepare('SELECT id FROM attempts WHERE id=? AND invite_id=?').bind(id,i.id).first();
+  } catch(e) {
+    fail(503,'D1_PRECHECK：数据库预扣或确认失败；本次未调用模型');
+  }
+  if(proof?.id===id)return id;
   // These diagnostic reads do not grant access; the atomic reservation above is the only gate.
   const q=await env.DB.prepare(`SELECT revoked,expires_at,max_calls,
     (SELECT COUNT(*) FROM attempts WHERE invite_id=invites.id) AS used,
@@ -118,27 +122,47 @@ function decodeOutput(raw){
 }
 async function analyze(req,env){
   if(!config(env))fail(503,'Live AI is disabled; configure server secrets first');
-  const url=endpoint(env),i=await findInvite(req,env),b=await body(req);
+  const url=endpoint(env);let i,b;
+  try{i=await findInvite(req,env);b=await body(req)}catch(e){if(e.status)throw e;fail(503,'REQUEST_PRECHECK：邀请码或上传读取异常；本次未调用模型')}
   if(i.used>=i.max_calls)fail(429,'Invitation quota exhausted');
-  const bytes=imageBytes(b?.image),hash=await sha(bytes),id=await reserve(env,i,hash,Date.now());
-  let usage={},state='failed';
+  const bytes=imageBytes(b?.image);let hash,id;
+  try{hash=await sha(bytes);id=await reserve(env,i,hash,Date.now())}catch(e){if(e.status)throw e;fail(503,'D1_RESERVE：预扣检查异常；本次未调用模型')}
+  let usage={},state='failed',stage='MODEL_CONNECT';
+  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),90000);
   try{
-    const res=await fetch(url,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:PROMPT}]}],max_tokens:8192,temperature:0.1,stream:false,enable_thinking:false}),signal:AbortSignal.timeout(90000)});
+    const res=await fetch(url,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:PROMPT}]}],max_tokens:8192,temperature:0.1,stream:false,enable_thinking:false}),signal:abort.signal});
+    stage='MODEL_HTTP';
     if(!res.ok){
       // Provider errors may include request data; only expose status and simple code, not raw text.
       let code='';try{const e=await res.json(),c=e?.error?.code||e?.code;if(typeof c==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(c))code=' / '+c}catch{}
       fail(502,'百炼服务拒绝请求 (HTTP '+res.status+code+')；请核对模型额度、密钥及接入地址')
     }
-    const r=await res.json();usage=r.usage||{};
+    stage='MODEL_PARSE';const r=await res.json();usage=r.usage||{};
     if(r.choices?.[0]?.finish_reason==='length')fail(502,'Model output exceeded token limit; try a cropped drawing');
     const result=decodeOutput(r.choices?.[0]?.message?.content);state='ok';
     return json({result,model:MODEL,requestId:id,remaining:Math.max(0,i.max_calls-i.used-1),usage:{input:usage.prompt_tokens??null,output:usage.completion_tokens??null}})
+  }catch(e){
+    if(e.status)throw e;
+    if(abort.signal.aborted)fail(504,'MODEL_TIMEOUT：百炼连接或响应超过90秒；本次请求可能已经消耗额度');
+    if(stage==='MODEL_CONNECT')fail(502,'MODEL_CONNECT：Cloudflare 无法与百炼 API 建立连接；检查北京接入地址及网络');
+    if(stage==='MODEL_PARSE')fail(502,'MODEL_PARSE：百炼响应不是有效 JSON；请联系管理员');
+    fail(502,'MODEL_HTTP：百炼 HTTP 请求异常；请联系管理员')
   }finally{
+    clearTimeout(timer);
     try{await env.DB.prepare('UPDATE attempts SET status=?,input_tokens=?,output_tokens=? WHERE id=?').bind(state,usage.prompt_tokens??null,usage.completion_tokens??null,id).run()}catch{/* reservation remains charged */}
   }
 }
 async function admin(req,env,path){
   await checkAdmin(req,env);
+  if(path==='/admin/diagnose'&&req.method==='GET'){
+    const diag={revision:REVISION,enabled:config(env),provider:null,database:false,session:typeof env.DB?.withSession==='function',recent:[]};
+    try{diag.provider=new URL(endpoint(env)).hostname}catch{diag.provider='invalid'}
+    try{const db=typeof env.DB.withSession==='function'?env.DB.withSession('first-primary'):env.DB;
+      const row=await db.prepare('SELECT COUNT(*) AS calls FROM attempts').first();diag.database=Number.isInteger(row?.calls);
+      const q=await db.prepare('SELECT created_at,status,input_tokens,output_tokens FROM attempts ORDER BY created_at DESC LIMIT 5').all();diag.recent=q.results||[]
+    }catch{}
+    return json(diag)
+  }
   if(path==='/admin/invites'&&req.method==='GET'){
     const rows=await env.DB.prepare('SELECT id,label,max_calls,expires_at,revoked,(SELECT COUNT(*) FROM attempts WHERE invite_id=invites.id) AS used FROM invites ORDER BY expires_at DESC LIMIT 100').all();
     const stats=await env.DB.prepare(`SELECT COUNT(*) AS calls,COALESCE(SUM(input_tokens),0) AS input_tokens,COALESCE(SUM(output_tokens),0) AS output_tokens, COALESCE(SUM(status='reserved'),0) AS reserved, COALESCE(SUM(status='failed'),0) AS failed, COALESCE(SUM(status='ok'),0) AS ok FROM attempts`).first();
@@ -165,7 +189,7 @@ export default {async fetch(req,env){
     let res;
     if(path==='/admin'&&req.method==='GET')res=new Response(ADMIN_HTML,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
     else if(path.startsWith('/admin/'))res=await admin(req,env,path);
-    else if(path==='/health'&&req.method==='GET')res=json({enabled:config(env),model:MODEL,revision:'0.4.1'});
+    else if(path==='/health'&&req.method==='GET')res=json({enabled:config(env),model:MODEL,revision:REVISION});
     else if(path==='/access'&&req.method==='GET'){if(!config(env))fail(503,'Live AI disabled');let i=await findInvite(req,env);res=json({remaining:Math.max(0,i.max_calls-i.used),expiresAt:i.expires_at})}
     else if(path==='/analyze'&&req.method==='POST')res=await analyze(req,env);
     else fail(404,'Not found');
