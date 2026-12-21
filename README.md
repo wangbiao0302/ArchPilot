@@ -4,7 +4,7 @@
 
 ArchPilot is an independent research prototype exploring how architectural domain knowledge can help convert raster residential floor plans into editable geometry, meaningful room boundaries, and explicit area calculations. It combines computational geometry, classical computer vision, wall-axis priors, and an interactive human-in-the-loop workflow.
 
-**Current version: V0.5.1 — local dimension evidence and partial-geometry verification (experimental)**
+**Current version: V0.6 alpha — scale-independent, offline wall topology and geometry (experimental)**
 
 > Research prototype, not a production AI model or a certified floor-area survey. The E138 example is visually assisted and reviewed; it is not the output of an end-to-end automatic recognition pipeline.
 
@@ -16,6 +16,14 @@ ArchPilot is an independent research prototype exploring how architectural domai
 - **Area schedule:** [examples/e138/areas.csv](examples/e138/areas.csv).
 
 ![E138 reviewed reconstruction with suite boundaries](docs/e138-preview.jpg)
+
+## V0.6 alpha — general geometry without labels or a model
+
+- Start with **离线几何复原（免费）** on an imported raster; no invite, OCR, furniture symbols or physical scale required. It proposes multilevel filled/parallel-line wall bands, structural junctions and virtual closures, then extracts closed interior regions. Open spaces need not be artificially divided into named rooms.
+- Room use is unknown unless reviewed; optional Qwen semantic labels are matched to unique local closed polygons by a sampled IoU threshold of 0.55. They do not replace local boundaries. If no local regions close, the older AI path can show non-measured semantic hints.
+- Unknown scale: keep geometry in pixels, no square metres; explicitly export a **unitless DXF** (`$INSUNITS=0`). Calibrate a known reference to export in millimetres. Candidate closed areas are separate from confirmed/classified usable area. No automatic suite area or yield is invented when enclosure/semantics are missing.
+- [Validation and limitations](docs/validation-v06.md): 26 generated synthetic cases plus two real-plan diagnostic runs. Real marketing plans remain difficult. The synthetic fixtures are not an independent or representative benchmark.
+- Backend, D1 invitation mechanism, quota controls and provider secrets are unchanged; offline processing does not call the model.
 
 ## V0.4: Optional live AI
 - Public demo: free reviewed sample, manual editing, rule-based reconstruction, areas and DXF.

@@ -6,7 +6,7 @@ const isnum=v=>typeof v==='number'&&Number.isFinite(v);
 function normalize(raw,base,frame=[0,0,base.width,base.height],options={}){
   if(!raw||!['dimensions','walls','rooms','openings','outlines'].every(k=>Array.isArray(raw[k])))throw Error('模型缺少必要的结构化字段');
   let m={...C.clone(base),version:'0.4',source:'Qwen3-VL-Plus AI 候选 · 未人工核验',calibration:[],walls:[],rooms:[],openings:[],outlines:[],scaleX:null,scaleY:null,scaleLocked:false,aiReview:true};
-  let notes=[],dropped=0; const [fx,fy,tx,ty]=frame;
+  delete m.geometryQuality;delete m.hybridQuality;delete m.pixelClosures;let notes=[],dropped=0; const [fx,fy,tx,ty]=frame;
   const pt=p=>Array.isArray(p)&&p.length===2&&p.every(v=>isnum(v)&&v>=0&&v<=1000)?[fx+p[0]*(tx-fx)/1000,fy+p[1]*(ty-fy)/1000]:null;
   function boxPoints(b){if(!Array.isArray(b)||b.length!==4||!b.every(isnum)||b[0]>=b[2]||b[1]>=b[3])return null;return points([[b[0],b[1]],[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]],4,4)}
   function points(v,min,max){if(!Array.isArray(v)||v.length<min||v.length>max)return null;let p=v.map(pt);if(p.some(x=>!x))return null;if(p.length>min&&p[0][0]===p.at(-1)[0]&&p[0][1]===p.at(-1)[1])p.pop();return p.length>=min?p:null}
