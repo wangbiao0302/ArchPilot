@@ -1,5 +1,5 @@
-const assert=require('assert'),fs=require('fs');global.window=global;window.CASE=require('../examples/e138/case.json');window.CASE_IMAGE='data:image/webp;base64,'+fs.readFileSync(require('path').join(__dirname,'../examples/e138/reference.webp')).toString('base64');window.Recon=require('../src/core.js');window.Arch=require('../src/architecture.js');global.confirm=()=>true;
-let elements={},make=(tag='div')=>({tagName:tag.toUpperCase(),children:[],dataset:{},style:{},classList:{toggle(){}},value:'',checked:false,disabled:false,clientWidth:800,clientHeight:720,width:800,height:720,append(...xs){this.children.push(...xs)},replaceChildren(...xs){this.children=xs},addEventListener(n,fn){this[n]=fn},getBoundingClientRect(){return {left:0,top:0}},getContext(){return new Proxy({getImageData:()=>({data:new Uint8ClampedArray(830*1160*4).fill(255)})},{get:(o,k)=>o[k]||(()=>{})})},click(){this.onclick?.()},remove(){},setPointerCapture(){}});
+const assert=require('assert'),fs=require('fs');global.window=global;window.CASE=require('../examples/e138/case.json');window.CASE_IMAGE='data:image/webp;base64,'+fs.readFileSync(require('path').join(__dirname,'../examples/e138/reference.webp')).toString('base64');window.Recon=require('../src/core.js');window.Arch=require('../src/architecture.js');window.ArchHybrid=require('../src/hybrid.js');window.ArchAI={...require('../src/ai.js'),request:async(url,path)=>path==='/access'?{remaining:2,expiresAt:Date.now()+10000}:{remaining:1,result:{dimensions:[],grossArea:null,walls:[],rooms:[{name:'测试卧室',kind:'卧室',box:[100,100,300,300]}],openings:[],outlines:[],notes:[]}}};global.confirm=()=>true;
+let elements={},make=(tag='div')=>({tagName:tag.toUpperCase(),children:[],dataset:{},style:{},classList:{toggle(){}},value:'',checked:false,disabled:false,clientWidth:800,clientHeight:720,width:800,height:720,append(...xs){this.children.push(...xs)},replaceChildren(...xs){this.children=xs},addEventListener(n,fn){this[n]=fn},toDataURL(){return "data:image/jpeg;base64,AQID"},getBoundingClientRect(){return {left:0,top:0}},getContext(){return new Proxy({getImageData:()=>({data:new Uint8ClampedArray(830*1160*4).fill(255)})},{get:(o,k)=>o[k]||(()=>{})})},click(){this.onclick?.()},remove(){},setPointerCapture(){}});
 global.document={getElementById(k){return elements[k]||(elements[k]=make())},querySelectorAll(s){return []},createElement:make,createTextNode:s=>s,body:make()};
 global.Image=class{constructor(){this.complete=true;this.naturalWidth=830;this.naturalHeight=1160;}set src(v){this.onload?.()}};
 global.ResizeObserver=class{constructor(f){this.f=f}observe(){this.f()}};
@@ -9,3 +9,14 @@ elements.grossArea.value='';elements.grossArea.onchange();assert.equal(elements.
 elements.lockScale.click();assert.equal(elements.sx.readOnly,false);elements.sx.value='40';elements.sx.onchange();assert.equal(elements.exportDxf.disabled,true);
 elements.restoreScale.click();assert.equal(elements.sx.readOnly,true);assert.equal(elements.exportDxf.disabled,false);console.log('restored shell',elements.shellArea.textContent);assert(Math.abs(parseFloat(elements.shellArea.textContent)-107.59)<.06);
 console.log('Mock UI: independent area totals, gross optional, scale lock/invalidation, restoration and outline selection passed');
+
+(async()=>{
+  elements.aiEndpoint.value='https://mock.workers.dev';elements.aiCode.value='test-invitation';
+  await elements.aiCheck.onclick();assert.equal(elements.aiAnalyze.disabled,false);
+  await elements.aiAnalyze.onclick();assert.equal(elements.aiApply.disabled,false);assert.match(elements.aiStatus.textContent,/部分识别/);assert.match(elements.canvasInfo.textContent,/候选预览/);
+  assert.equal(elements.roomCount.textContent,'16 个区域','preview must not overwrite current model');
+  elements.aiPreview.onclick();assert(!elements.canvasInfo.textContent.includes('候选预览'));elements.aiPreview.onclick();
+  elements.aiApply.onclick();assert.equal(elements.roomCount.textContent,'1 个区域');assert(elements.selectedArea.textContent.startsWith('~'));assert.equal(elements.shellArea.textContent,'—');
+  elements.undo.click();assert.equal(elements.roomCount.textContent,'16 个区域');
+  console.log('Mock UI: partial candidate preview, adoption, estimate indicator, withheld suite area and undo passed');
+})().catch(e=>{console.error(e);process.exitCode=1});

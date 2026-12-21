@@ -1,6 +1,6 @@
-import { PROMPT } from './prompt.mjs';
+import { PROMPT, HYBRID_PROMPT } from './prompt.mjs';
 import { ADMIN_HTML } from './admin.mjs';
-const REVISION='0.4.3', MODEL='qwen3-vl-plus', MAX_BODY=2_850_000, MAX_IMAGE=2_000_000, MAX_SIDE=2000, MODEL_TIMEOUT_MS=300000, MAX_STREAM_BYTES=2_000_000;
+const REVISION='0.5.0-alpha', MODEL='qwen3-vl-plus', MAX_BODY=2_850_000, MAX_IMAGE=2_000_000, MAX_SIDE=2000, MODEL_TIMEOUT_MS=300000, MAX_STREAM_BYTES=2_000_000;
 const SECRET_RE=/^[A-Za-z0-9_-]{24,128}$/;
 const enc=new TextEncoder();
 const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
@@ -166,7 +166,7 @@ async function modelRequest(env,url,b,i,id,abort,report){
   let usage={},state='failed',stage='MODEL_CONNECT';
   const timer=setTimeout(()=>abort.abort(),MODEL_TIMEOUT_MS);
   try{
-    const res=await fetch(url,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:PROMPT}]}],max_tokens:8192,temperature:0.1,stream:true,stream_options:{include_usage:true},enable_thinking:false}),signal:abort.signal});
+    const res=await fetch(url,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.DASHSCOPE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:[{type:'image_url',image_url:{url:b.image}},{type:'text',text:b.profile==='hybrid-v1'?HYBRID_PROMPT:PROMPT}]}],max_tokens:b.profile==='hybrid-v1'?4096:8192,temperature:0.1,stream:true,stream_options:{include_usage:true},enable_thinking:false}),signal:abort.signal});
     stage='MODEL_HTTP';
     if(!res.ok){
       let code='';try{const e=await res.json(),c=e?.error?.code||e?.code;if(typeof c==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(c))code=' / '+c}catch{}

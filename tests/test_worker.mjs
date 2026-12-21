@@ -45,7 +45,7 @@ console.log('Worker: daily cap and conservative failed-call reservation passed')
 
 let k=await create(1);globalThis.fetch=async()=>{upstream++;throw Error('private-secret-should-not-leak')};
 let network=await call('/analyze',k.code,requestData);assert.equal(network.status,502);assert.match((await network.json()).error,/MODEL_CONNECT/);
-const diag=await (await call('/admin/diagnose',env.ADMIN_TOKEN)).json();assert.equal(diag.revision,'0.4.3');assert.equal(diag.database,true);assert.equal(diag.provider,'dashscope.aliyuncs.com');assert(!JSON.stringify(diag).includes(env.DASHSCOPE_API_KEY));
+const diag=await (await call('/admin/diagnose',env.ADMIN_TOKEN)).json();assert.equal(diag.revision,'0.5.0-alpha');assert.equal(diag.database,true);assert.equal(diag.provider,'dashscope.aliyuncs.com');assert(!JSON.stringify(diag).includes(env.DASHSCOPE_API_KEY));
 assert.equal((await call('/admin/diagnose','invalid')).status,401);
 console.log('Worker: explicit provider failure stage, admin-only no-cost diagnostics passed');
 
@@ -79,3 +79,11 @@ let n=await create(1);let denied=(await (await call('/analyze',n.code,{...reques
 assert.equal(denied.type,'error');assert.match(denied.error,/401 \/ InvalidApiKey/);assert(!denied.error.includes('secret should not leak'));
 assert.equal(streamed,3);
 console.log('Worker: fragmented UTF-8 SSE, progress events, complete response, usage audit, truncated response rejection, no retry, safe provider errors passed');
+
+globalThis.fetch=async(url,opts)=>{
+  const p=JSON.parse(opts.body);assert.equal(p.max_tokens,4096);assert.equal(p.stream,true);assert.match(p.messages[0].content[1].text,/walls MUST be/);assert.match(p.messages[0].content[1].text,/Ignore advertising/);
+  return sse([{choices:[{delta:{content:raw},finish_reason:'stop'}]},'[DONE]'])
+};
+let hybridInvite=await create(1);let hybridResponse=await call('/analyze',hybridInvite.code,{...requestData,profile:'hybrid-v1'});
+assert.equal(hybridResponse.status,200);assert.deepEqual((await hybridResponse.json()).result,sample);
+console.log('Worker: bounded fixed hybrid profile passed');
