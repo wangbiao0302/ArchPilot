@@ -40,19 +40,58 @@ function recognizeLabel(gray,w,h,line){
   const unique=[];for(let r of results.sort((a,b)=>a.error-b.error)){if(!unique.some(v=>v.mm===r.mm))unique.push(r)}
   return unique.slice(0,5)
 }
-function consensus(lines){
-  // Similar scales across at least three independent lines, covering both axes.
-  // Only suggest printed values; user still confirms them against the image.
-  let best=null;
-  for(let l of lines)for(let o of l.readings||[]){let scale=o.mm/l.len,refs=[];
-    for(let c of lines){let q=(c.readings||[]).filter(v=>Math.abs(v.mm/c.len/scale-1)<.015).sort((a,b)=>a.error-b.error)[0];if(q)refs.push({id:c.id,axis:c.axis,mm:q.mm,error:q.error})}
-    if(refs.length<3||new Set(refs.map(r=>r.axis)).size<2)continue;
-    // At least two distinct dimension lengths; reject duplicated same-line scale votes.
-    if(new Set(refs.map(r=>r.mm)).size<2)continue;
-    const score=refs.length-refs.reduce((n,r)=>n+r.error,0)*.6;
-    if(!best||score>best.score)best={score,refs}
+// Each physical span has one vote, even if printed on opposite faces.
+// Keep the original readout visible when the majority rejects it.
+function metrics(ref){
+  const k=ref.axis==='x'?0:1,[a,b]=ref.points;
+  return [Math.min(a[k],b[k]),Math.max(a[k],b[k])];
+}
+function measure(ref){
+  const [a,b]=metrics(ref);return b-a
+}
+const middle=xs=>{let a=[...xs].sort((a,b)=>a-b);return (a[(a.length-1)>>1]+a[a.length>>1])/2};
+function votesForAxis(lines,axis){
+  let unique=[];
+  const score=d=>d.error??d.readings?.[0]?.error??0;
+  for(const row of lines.filter(d=>d.axis===axis).sort((a,b)=>score(a)-score(b))){
+    const mm=Number(row.mm??row.suggestedMm??row.readings?.[0]?.mm),len=measure(row);
+    if(!(len>=2&&mm>=200&&mm<=100000))continue;
+    const [a,b]=metrics(row),tol=Math.min(7,Math.max(2,.009*len));
+    if(unique.some(x=>Math.abs(a-x.a)<tol&&Math.abs(b-x.b)<tol))continue;
+    unique.push({...row,mm,len,a,b,ratio:mm/len})
   }
-  return best?.refs||[]
+  let best=[],strength=Infinity,tied=false;
+  const sorted=[...unique].sort((a,b)=>a.ratio-b.ratio);
+  // The median must explain every inlier within 2%. A tie is ambiguous.
+  for(let start=0;start<sorted.length;start++){
+    for(let end=start;end<sorted.length;end++){
+      if(sorted[end].ratio/sorted[start].ratio>1.041)break;
+      const group=sorted.slice(start,end+1),v=middle(group.map(d=>d.ratio));
+      const residual=group.map(d=>Math.abs(v/d.ratio-1));
+      if(Math.max(...residual)>.02)continue;
+      const sum=residual.reduce((a,b)=>a+b,0);
+      if(group.length===best.length&&best.length>=2&&Math.abs(v/best[0].ratio-1)>.04)tied=true;
+      if(group.length>best.length||group.length===best.length&&sum<strength){
+        if(group.length>best.length)tied=false;
+        best=group;strength=sum
+      }
+    }
+  }
+  if(tied||best.length<=unique.length/2)best=[];
+  const val=best.length?middle(best.map(d=>d.ratio)):null;
+  const accepted=best.sort((a,b)=>b.len-a.len);
+  return {value:val,accepted,rejected:unique.filter(d=>!best.includes(d)),count:unique.length};
+}
+function audit(lines){
+  const x=votesForAxis(lines,'x'),y=votesForAxis(lines,'y'),good=[...x.accepted,...y.accepted];
+  const complete=x.value&&y.value&&good.length>=3&&new Set(good.map(d=>d.mm)).size>=2;
+  const strong=x.accepted.length>=2&&y.accepted.length>=2;
+  const different=!!(x.value&&y.value&&Math.abs(x.value/y.value-1)>.025);
+  return {x,y,accepted:good,rejected:[...x.rejected,...y.rejected],different,strong,reliable:!!complete&&(strong||!different)};
+}
+function annotate(lines){
+  const a=audit(lines),good=new Set(a.accepted.map(d=>d.id)),bad=new Set(a.rejected.map(d=>d.id));
+  return lines.map(d=>({...d,suggestedMm:good.has(d.id)?d.readings[0].mm:null,rejected:bad.has(d.id),duplicate:!!d.readings.length&&!good.has(d.id)&&!bad.has(d.id)}))
 }
 function detect(rgba,m,focus){
   focus=focus||H.focus(rgba,m);if(!focus.wallBounds)return [];
@@ -78,17 +117,25 @@ function detect(rgba,m,focus){
       let p=hor?[[a.i,l.j],[b.i,l.j]]:[[l.j,a.i],[l.j,b.i]];
       const len=b.i-a.i,side=l.j<near?'上/左':'下/右',distance=l.j<near?near-l.j:l.j-far;
       // Interior extension marks indicate a chain rather than an overall line.
-      let interior=0;for(let i=a.i+15;i<b.i-15;i++){let t=tick(i,l.j);if(t&&t.i===i&&t.score>=8){interior++;i+=12}}
+      let interior=0,cuts=[a.i];for(let i=a.i+15;i<b.i-15;i++){let t=tick(i,l.j);if(t&&t.i===i&&t.score>=8){interior++;cuts.push(i);i+=12}}
+      if(interior&&interior<=15){
+        cuts.push(b.i);
+        for(let i=1;i<cuts.length;i++){
+          const u=cuts[i-1],v=cuts[i];
+          if(v-u<Math.max(45,span*.065))continue;
+          found.push({axis,points:hor?[[u,l.j],[v,l.j]]:[[l.j,u],[l.j,v]],len:v-u,side,distance,segment:true,score:12+l.ink+len/span})
+        }
+      }
       if(distance < (far-near)*.03 || interior>1)continue;
       found.push({axis,points:p,len,side,distance,interior,score:a.score+b.score+l.ink*4+len/span*4-interior*3})
     }
     // Group double-pixel lines; prefer actual tick evidence. Keep separate nested dimensions.
     found.sort((a,b)=>b.score-a.score);let selected=[];
-    for(let c of found){let j=hor?c.points[0][1]:c.points[0][0];if(selected.some(d=>Math.abs(j-(hor?d.points[0][1]:d.points[0][0]))<=3&&Math.abs(c.len-d.len)<12))continue;selected.push(c)}
-    result.push(...selected.sort((a,b)=>b.score-a.score).slice(0,12))
+    for(let c of found){let j=hor?c.points[0][1]:c.points[0][0];if(selected.some(d=>Math.abs(j-(hor?d.points[0][1]:d.points[0][0]))<=3&&Math.abs(c.len-d.len)<12&&Math.abs(c.points[0][hor?0:1]-d.points[0][hor?0:1])<8))continue;selected.push(c)}
+    result.push(...selected.sort((a,b)=>b.score-a.score).slice(0,32))
   }
   const lines=result.sort((a,b)=>a.axis.localeCompare(b.axis)||a.points[0][a.axis==='x'?1:0]-b.points[0][b.axis==='x'?1:0]).map((d,i)=>({...d,id:'D'+(i+1),readings:recognizeLabel(gray,w,h,d)}));
-  const votes=consensus(lines);return lines.map(d=>({...d,suggestedMm:votes.find(v=>v.id===d.id)?.mm||null}))
+  return annotate(lines)
 }
 function calibrate(refs,m){
   if(!refs.every(r=>['x','y'].includes(r.axis)&&Number.isFinite(r.mm)&&r.mm>=200&&r.mm<=100000&&r.len>0))throw Error('请填写有效的图示毫米尺寸');
@@ -126,7 +173,7 @@ function spans(rgba,m,axes,t){
         if(len<half*1.6||!g.members.some(v=>v.start<=mid+t&&v.end>=mid-t))continue;
         // Avoid confusing unrelated furniture and labels inside rooms with dimensions.
         for(let dir of [-1,1]){
-          if(++scanned>500)return [];
+          if(++scanned>500)return annotate(lines);
           let at=g.at,low=Math.round(at+dir*(g.width/2+1))-(dir<0?height:0);
           let line={axis:hor?'x':'y',points:hor?[[l,at],[r,at]]:[[at,l],[at,r]],len,patch:{low,height,half}};
           let best=recognizeLabel(gray,w,h,line)[0];
@@ -137,36 +184,39 @@ function spans(rgba,m,axes,t){
       }
     }
   }
-  const votes=consensus(lines);
-  if(votes.length<4||['x','y'].some(a=>votes.filter(r=>r.axis===a).length<2)||new Set(votes.map(r=>r.mm)).size<3)return [];
-  // Bound the review workload. Repeated labels for the same projected span
-  // cannot serve as independent votes. Prefer longer spans with fewer pixels
-  // of rounding error relative to their length.
-  const unique=[];
+  return annotate(lines)
+}
+// A user checks exactly one displayed span per axis. Never force equality
+// between X and Y. Where several values agree, take their robust median.
+function confirmPair(pair,lines,m,override=false){
+  const used=[],ignored=[],report=[];
   for(const axis of ['x','y']){
-    let chosen=[];
-    for(const d of lines.filter(d=>d.axis===axis&&votes.some(v=>v.id===d.id)).sort((a,b)=>b.len-a.len)){
-      if(chosen.some(c=>Math.abs(c.mid-d.mid)<t&&Math.abs(c.len-d.len)<t))continue;
-      chosen.push(d);
-      if(chosen.length===4)break
-    }
-    if(chosen.length<2)return [];
-    unique.push(...chosen)
+    const chosen=pair.find(d=>d.axis===axis);
+    if(!chosen||!Array.isArray(chosen.points)||chosen.points.length!==2||!chosen.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))||!(chosen.mm>=200&&chosen.mm<=100000&&measure(chosen)>=2))throw Error('请分别核对 X、Y 两段的毫米数和端点。');
+    const a=votesForAxis(lines,axis),ratio=chosen.mm/measure(chosen);
+    const mismatch=a.accepted.length>=2&&Math.abs(a.value/ratio-1)>.02;
+    if(mismatch&&!override)throw Error(axis.toUpperCase()+' 与多数标注相差超过 2%，请换一段或更正读数。');
+    const marked={...chosen,mm:Number(chosen.mm),error:-1,manualCheck:true};
+    const pool=(!mismatch&&a.accepted.length>=2)?[marked,...a.accepted]:[marked];
+    const unique=votesForAxis(pool,axis);
+    let keep=unique.accepted;
+    if(!keep.some(d=>d.manualCheck))keep=[marked];
+    for(const d of keep)used.push({axis,points:d.points,mm:d.mm,source:d.manualCheck?'用户核对':'同向标注中位数',manualCheck:!!d.manualCheck});
+    ignored.push(...[...a.accepted,...a.rejected].filter(d=>!keep.some(k=>k.id===d.id)).map(d=>({axis,mm:d.mm,points:d.points})));
+    report.push({axis,total:a.count,kept:keep.length,override:mismatch});
   }
-  if(new Set(unique.map(d=>d.readings[0].mm)).size<3)return [];
-  return unique.map((d,i)=>({...d,id:'S'+(i+1),suggestedMm:d.readings[0].mm}))
+  const values=A.scaleCheck({calibration:used});
+  const next={...m,calibration:used,scaleX:values.x,scaleY:values.y,axisVerified:true,scaleLocked:true,scaleProposed:false,scaleAssumed:false,omittedDimensions:ignored,scaleReview:report};
+  if(A.scaleCheck(next).warning)throw Error('选择的尺寸互相冲突，请重新核对。');
+  return next
 }
 function propose(lines,m){
   if(m.scaleX||m.scaleY||m.scaleLocked||m.calibration?.length)return null;
-  const refs=lines.filter(x=>x.suggestedMm).map(x=>({...x,mm:x.suggestedMm}));
-  if(refs.length<3||new Set(refs.map(d=>d.mm)).size<2)return null;
-  try{
-    let next=calibrate(refs,m);
-    if(A.scaleCheck(next).diff>1.5||A.scaleCheck(next).max>2)return null;
-    next.scaleLocked=false;next.scaleProposed=true;
-    next.calibration.forEach((c,i)=>c.source=refs[i].patch?'分段标注识读 · 待核对':'外围总尺寸识读 · 待核对');
-    return next
-  }catch{return null}
+  const a=audit(lines);
+  if(!a.reliable)return null;
+  const refs=a.accepted;
+  const calibration=refs.map(r=>({axis:r.axis,mm:r.mm,points:r.points,source:r.patch?'墙段标注估读':r.segment?'分段标注估读':'外围总尺寸估读'}));
+  return {...m,calibration,scaleX:a.x.value,scaleY:a.y.value,axisVerified:false,scaleAssumed:false,scaleProposed:true,scaleLocked:false}
 }
-const api={detect,calibrate,spans,propose};if(typeof module!=='undefined')module.exports=api;else root.ArchDimensions=api;
+const api={detect,calibrate,spans,propose,confirmPair,audit,measure,annotate};if(typeof module!=='undefined')module.exports=api;else root.ArchDimensions=api;
 })(typeof window!=='undefined'?window:globalThis);

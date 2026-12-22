@@ -50,7 +50,7 @@ footer{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;font-s
 </style>
 </head>
 <body>
-<header><nav><div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="#c9e9d4" stroke-width="2.5" aria-hidden="true"><path d="M2 30V2h18v6h10v22H18m-8 0H2m9-28v12h8m-8 7v9m3-10h16"/></svg>ArchPilot</div><span class="tag">Residential plan study · v0.7</span><a class="push" href="https://github.com/wangbiao0302/ArchPilot/tree/v0.4-secure-qwen">GitHub ↗</a><a class="action" href="./demo.html?v=07">Editor · 中文 ↗</a></nav></header>
+<header><nav><div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="#c9e9d4" stroke-width="2.5" aria-hidden="true"><path d="M2 30V2h18v6h10v22H18m-8 0H2m9-28v12h8m-8 7v9m3-10h16"/></svg>ArchPilot</div><span class="tag">Residential plan study · v0.8</span><a class="push" href="https://github.com/wangbiao0302/ArchPilot/tree/v0.4-secure-qwen">GitHub ↗</a><a class="action" href="./demo.html?v=08">Editor · 中文 ↗</a></nav></header>
 <main>
 <section class="intro">
   <div><h1 id="title">From plan image to editable geometry</h1><p id="subtitle">E138 · Compare the reviewed drawing with a fresh extraction from the same pixels.</p></div>
@@ -78,7 +78,7 @@ footer{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;font-s
 </section>
 <section id="metrics" class="panel" aria-label="Measurements"></section>
 <section id="evidence"></section>
-<footer><span>ArchPilot v0.7 · Research prototype · Estimates from drawings only. No survey or title verification.</span><a href="https://github.com/wangbiao0302/ArchPilot/blob/v0.4-secure-qwen/docs/validation-v07.md">Method and limitations ↗</a></footer>
+<footer><span>ArchPilot v0.8 · Research prototype · Estimates from drawings only. No survey or title verification.</span><a href="https://github.com/wangbiao0302/ArchPilot/blob/v0.4-secure-qwen/docs/validation-v08.md">Method and limitations ↗</a></footer>
 </main>
 <script>(function(root){'use strict';
 const TYPES={卧室:['BEDROOM','#d8e9d5'],公共:['LIVING','#e5d1aa'],交通:['CIRCULATION','#e9e0cc'],厨卫:['SERVICE','#badbdf'],储藏:['STORAGE','#ded1e6'],阳台:['BALCONY','#e2dbc9'],飘窗:['BAY','#dce6ed'],设备:['EQUIPMENT','#e3e4e2'],未分类:['UNCLASSIFIED','#e2e7e4']};
@@ -113,13 +113,21 @@ const api={TYPES,clone,area,centroid,inside,valid,clipCoord,mm2,summary,overlap,
 </script><script>(function(root){'use strict';const C=typeof module!=='undefined'?require('./core.js'):root.Recon;
 const finite=v=>Number.isFinite(v)&&v>0,known=m=>finite(m.scaleX)&&finite(m.scaleY),a3=(v)=>Math.round(v*1000)/1000;
 function factor(r){return r.kind==='设备'||r.kind==='飘窗'?0:r.kind==='阳台'?.5:1}
-function stats(m){let base=C.summary(m),r=base.rows.map(x=>{let orig=m.rooms.find(z=>z.id===x.id),hold=orig?.geometryEvidence==='hint'||(m.hybridQuality&&!m.geometryQuality&&x.kind==='未分类')||(m.geometryQuality&&scaleCheck(m).warning);let area=hold?null:x.area,counted=!m.geometryQuality||(orig?.geometryEvidence==='confirmed'&&x.kind!=='未分类');return {...x,area,counted,factor:factor(x),weighted:area===null||!counted?null:area*factor(x)}});let measured=r.filter(x=>x.area!==null),confirmed=measured.filter(x=>x.counted),usable=known(m)&&confirmed.length?confirmed.filter(x=>!['设备','飘窗','阳台'].includes(x.kind)).reduce((s,x)=>s+x.area,0):null,weighted=known(m)&&confirmed.length?confirmed.reduce((s,x)=>s+x.weighted,0):null;let outlines=(m.outlines||[]).map(o=>({...o,area:C.mm2(o.points,m),factor:o.kind==='阳台'?.5:o.kind==='排除'?-1:1})),conflicts=[],issues=[];
+// The editable net-area list is independent of the suite outline.
+function picked(r){
+  if(typeof r.picked==='boolean')return r.picked;
+  return r.include!==false&&factor(r)===1
+}
+function stats(m){let base=C.summary(m),sc=scaleCheck(m),r=base.rows.map(x=>{let orig=m.rooms.find(z=>z.id===x.id),hold=orig?.geometryEvidence==='hint'||(m.hybridQuality&&!m.geometryQuality&&x.kind==='未分类')||sc.warning;let area=hold?null:x.area,counted=!m.geometryQuality||(orig?.geometryEvidence==='confirmed'&&x.kind!=='未分类');return {...x,area,counted,picked:picked(x),factor:factor(x),weighted:area===null||!counted?null:area*factor(x)}});let measured=r.filter(x=>x.area!==null),confirmed=measured.filter(x=>x.counted),usable=known(m)&&confirmed.length?confirmed.filter(x=>!['设备','飘窗','阳台'].includes(x.kind)).reduce((s,x)=>s+x.area,0):null,weighted=known(m)&&confirmed.length?confirmed.reduce((s,x)=>s+x.weighted,0):null;let outlines=(m.outlines||[]).map(o=>({...o,area:C.mm2(o.points,m),factor:o.kind==='阳台'?.5:o.kind==='排除'?-1:1})),conflicts=[],issues=[];
  for(let i=0;i<outlines.length;i++){let a=outlines[i];if(!C.valid(a.points))issues.push('存在无效轮廓');if(a.kind==='排除'){let parents=outlines.filter(b=>b.kind==='主体'&&a.points.every(p=>C.inside(p,b.points)));if(parents.length!==1)issues.push('排除轮廓必须位于一个主体轮廓内部')}for(let j=i+1;j<outlines.length;j++){let b=outlines[j];if(C.overlap(a.points,b.points)&&((a.kind==='排除')===(b.kind==='排除')||a.kind==='阳台'||b.kind==='阳台'))conflicts.push([a.id,b.id])}}
- if(conflicts.length)issues.push('套内轮廓重叠');let shell=known(m)&&outlines.some(o=>o.kind==='主体')&&!issues.length?outlines.reduce((s,o)=>s+o.area*o.factor,0):null;if(shell!==null&&shell<=0){issues.push('套内结果非正数');shell=null}
- let yieldRate=shell!==null&&finite(m.grossArea)?shell/m.grossArea*100:null;return {...base,total:measured.length?measured.reduce((s,x)=>s+x.area,0):null,rows:r,usable,weighted,shell,yieldRate,outlines,outlineIssues:issues,outlineConflicts:conflicts,provisional:outlines.some(o=>o.provisional),gross:finite(m.grossArea)?m.grossArea:null}}
+ if(conflicts.length)issues.push('套内轮廓重叠');let shell=known(m)&&!sc.warning&&outlines.some(o=>o.kind==='主体')&&!issues.length?outlines.reduce((s,o)=>s+o.area*o.factor,0):null;if(shell!==null&&shell<=0){issues.push('套内结果非正数');shell=null}
+ const selectedRows=measured.filter(r=>r.picked),ids=new Set(selectedRows.map(r=>r.id));
+ const selectedConflict=base.conflicts.some(([x,y])=>ids.has(x)&&ids.has(y));
+ const netSelected=measured.length&&!selectedConflict?selectedRows.reduce((s,r)=>s+r.area,0):null;
+ let yieldRate=shell!==null&&finite(m.grossArea)?shell/m.grossArea*100:null;return {...base,netSelected,selectedConflict,selectedCount:selectedRows.length,total:measured.length?measured.reduce((s,x)=>s+x.area,0):null,rows:r,usable,weighted,shell,yieldRate,outlines,outlineIssues:issues,outlineConflicts:conflicts,provisional:outlines.some(o=>o.provisional),gross:finite(m.grossArea)?m.grossArea:null}}
 function referenceValues(m){let axis={x:[],y:[]};for(let r of m.calibration||[]){if(!finite(r.mm)||!r.points||r.points.length!==2)continue;let [a,b]=r.points,dx=Math.abs(b[0]-a[0]),dy=Math.abs(b[1]-a[1]),l=r.axis==='x'?dx:r.axis==='y'?dy:Math.hypot(dx,dy);if(l<2)continue;let v=r.mm/l;for(let k of r.axis==='x'?['x']:r.axis==='y'?['y']:['x','y'])axis[k].push(v)}return axis}
 function median(a){let v=[...a].sort((a,b)=>a-b);return v.length?((v[(v.length-1)>>1]+v[v.length>>1])/2):null}
-function scaleCheck(m){let a=referenceValues(m),sx=median(a.x),sy=median(a.y),diff=known(m)?100*Math.abs(m.scaleX-m.scaleY)/((m.scaleX+m.scaleY)/2):null;let errors=[];for(let [k,v] of [['x',m.scaleX],['y',m.scaleY]])if(finite(v))for(let ref of a[k])errors.push(Math.abs(v/ref-1)*100);let max=errors.length?Math.max(...errors):null;return {x:sx,y:sy,count:(m.calibration||[]).length,errors,max,diff,warning:!known(m)||max!==null&&max>2||diff!==null&&diff>3}}
+function scaleCheck(m){let a=referenceValues(m),sx=median(a.x),sy=median(a.y),diff=known(m)?100*Math.abs(m.scaleX-m.scaleY)/((m.scaleX+m.scaleY)/2):null;let errors=[];for(let [k,v] of [['x',m.scaleX],['y',m.scaleY]])if(finite(v))for(let ref of a[k])errors.push(Math.abs(v/ref-1)*100);let max=errors.length?Math.max(...errors):null;return {x:sx,y:sy,count:(m.calibration||[]).length,errors,max,diff,warning:!known(m)||max!==null&&max>2||diff!==null&&diff>3&&!(m.axisVerified&&m.scaleLocked&&a.x.length&&a.y.length&&['x','y'].every(axis=>m.calibration.some(r=>r.manualCheck&&r.axis===axis)))}}
 function midAxis(w,m){let x=w.points.map(p=>p[0]),y=w.points.map(p=>p[1]),a=Math.min(...x),b=Math.max(...x),c=Math.min(...y),d=Math.max(...y);let h=(b-a)*(m.scaleX||1)>=(d-c)*(m.scaleY||1),th=h?(d-c)*(m.scaleY||1):(b-a)*(m.scaleX||1),mm=known(m)?th:null,nominal=mm===null?null:(mm>=65&&mm<=145?100:mm>=145&&mm<=270?200:null),side=w.axisSide||'center';if(nominal!==100)side='center';let at=h?(side==='low'?c:side==='high'?d:(c+d)/2):(side==='low'?a:side==='high'?b:(a+b)/2);return {h,at,start:h?a:c,end:h?b:d,widthPx:h?d-c:b-a,mm,nominal,side,points:h?[[a,at],[b,at]]:[[at,c],[at,d]]}}
 function rectAxis(a,start=a.start,end=a.end,width=a.widthPx){let lo=a.at-width/2,hi=a.at+width/2;return a.h?[[start,lo],[end,lo],[end,hi],[start,hi]]:[[lo,start],[hi,start],[hi,end],[lo,end]]}
 function axisEdges(m){return m.walls.map(w=>({...midAxis(w,m),id:w.id}));}
@@ -141,8 +149,8 @@ function autoOutline(m,roi){if(!known(m)||!m.walls.length)return null;let x0=Mat
  let loops=[];for(let start of edges.keys()){if(!edges.get(start)?.length)continue;let p=[],at=start,limit=edges.size+1;while(limit--&&edges.has(at)&&edges.get(at).length){p.push([at%(w+1),Math.floor(at/(w+1))]);at=edges.get(at).pop();if(at===start){loops.push(p);break}}}if(!loops.length)return null;loops.sort((a,b)=>C.area(b)-C.area(a));let p=loops[0];p=p.filter((a,i)=>{let b=p[(i+p.length-1)%p.length],c=p[(i+1)%p.length];return (a[0]-b[0])*(c[1]-a[1])!==(a[1]-b[1])*(c[0]-a[0])}).map(([x,y])=>[(x-2)/f+x0,(y-2)/f+y0]);if(!C.valid(p))return null;
  return {id:'AUTO_F',name:'自动主体轮廓（待划分附属空间）',kind:'主体',points:p,factor:1,provisional:true,method:'轴线外部洪泛闭合提取，未自动判别阳台/设备/飘窗'};
 }
-function csv(m){let q=stats(m),esc=x=>{let t=String(x??'');if(/^[=+@]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'},line=xs=>xs.map(esc).join(','),f=v=>v===null?'':v.toFixed(3);return '\uFEFF'+[line(['空间','候选/实际面积 m2','计入系数','按系数净面积 m2','分类','复核状态']),...q.rows.map(r=>line([r.name,f(r.area),r.counted?r.factor:'',f(r.weighted),r.kind,r.counted?'已纳入/非新候选':'候选待复核'])),'',line(['轴线轮廓','轮廓面积 m2','系数','计入 m2','状态']),...q.outlines.map(o=>line([o.name,f(o.area),o.factor,f(o.area===null?null:o.area*o.factor),o.provisional?'待复核':'已建模'])),'',line(['主要空间净使用面积',f(q.usable)]),line(['全部空间',f(q.total)]),line(['按系数净空间合计',f(q.weighted)]),line(['轴线套内估算',f(q.shell)]),line(['标注建筑面积',q.gross??'']),line(['估算得房率 %',f(q.yieldRate)]),line(['比例状态',m.scaleProposed?'自动估读，待核对':!q.known?'未标定':m.scaleLocked?'已锁定':'未锁定']),line(['口径','估算用途，非产权测绘'])].join('\r\n')}
-const api={factor,stats,scaleCheck,midAxis,axisEdges,junctionAxes,closureLines,autoWalls,autoRooms,autoOutline,csv};if(typeof module!=='undefined')module.exports=api;else root.Arch=api})(typeof window!=='undefined'?window:globalThis);
+function csv(m){let q=stats(m),esc=x=>{let t=String(x??'');if(/^\s*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'},line=xs=>xs.map(esc).join(','),f=v=>v===null?'':v.toFixed(3);return '\uFEFF'+[line(['空间','候选/实际面积 m2','计入系数','按系数净面积 m2','分类','复核状态','计入勾选净面积']),...q.rows.map(r=>line([r.name,f(r.area),r.counted?r.factor:'',f(r.weighted),r.kind,r.counted?'已复核':'候选待复核',r.picked?'是':'否'])),'',line(['轴线轮廓','轮廓面积 m2','系数','计入 m2','状态']),...q.outlines.map(o=>line([o.name,f(o.area),o.factor,f(o.area===null?null:o.area*o.factor),o.provisional?'待复核':'已建模'])),'',line(['勾选净面积',f(q.netSelected)]),line(['已复核主要空间',f(q.usable)]),line(['全部空间',f(q.total)]),line(['按系数净空间合计',f(q.weighted)]),line(['轴线套内估算',f(q.shell)]),line(['标注建筑面积',q.gross??'']),line(['估算得房率 %',f(q.yieldRate)]),line(['横向 mm/px',m.scaleX??'']),line(['纵向 mm/px',m.scaleY??'']),line(['比例状态',m.scaleProposed?'自动估读，待核对':!q.known?'未标定':m.scaleLocked?'已锁定':'未锁定']),line(['口径','估算用途，非产权测绘'])].join('\r\n')}
+const api={factor,picked,stats,scaleCheck,midAxis,axisEdges,junctionAxes,closureLines,autoWalls,autoRooms,autoOutline,csv};if(typeof module!=='undefined')module.exports=api;else root.Arch=api})(typeof window!=='undefined'?window:globalThis);
 </script><script>/* Image-evidence reconstruction. All coordinates remain in the original image.
    This is a heuristic prototype, not a trained segmentation model. */
 (function(root){'use strict';
@@ -167,7 +175,7 @@ function pixelBands(rgba,m,roi,maxFraction=.04){
 // Find a dominant connected group of thick straight bands; abstain for ambiguous sheets.
 // Margin retains typical perimeter dimension chains. The suggested crop is always editable.
 function focus(rgba,m){
-  let all=[0,0,m.width,m.height],bands=pixelBands(rgba,m,all),gap=Math.min(m.width,m.height)*.10;
+  let all=[0,0,m.width,m.height],bands=pixelBands(rgba,m,all),gap=Math.min(m.width,m.height)*.16;
   const near=(a,b)=>Math.max(0,Math.max(a[0],b[0])-Math.min(a[2],b[2]))<=gap&&Math.max(0,Math.max(a[1],b[1])-Math.min(a[3],b[3]))<=gap;
   let seen=new Set(),groups=[];
   for(let i=0;i<bands.length;i++){if(seen.has(i))continue;let q=[i];seen.add(i);for(let k=0;k<q.length;k++)for(let j=0;j<bands.length;j++)if(!seen.has(j)&&near(bands[q[k]].b,bands[j].b)){seen.add(j);q.push(j)}
@@ -321,19 +329,58 @@ function recognizeLabel(gray,w,h,line){
   const unique=[];for(let r of results.sort((a,b)=>a.error-b.error)){if(!unique.some(v=>v.mm===r.mm))unique.push(r)}
   return unique.slice(0,5)
 }
-function consensus(lines){
-  // Similar scales across at least three independent lines, covering both axes.
-  // Only suggest printed values; user still confirms them against the image.
-  let best=null;
-  for(let l of lines)for(let o of l.readings||[]){let scale=o.mm/l.len,refs=[];
-    for(let c of lines){let q=(c.readings||[]).filter(v=>Math.abs(v.mm/c.len/scale-1)<.015).sort((a,b)=>a.error-b.error)[0];if(q)refs.push({id:c.id,axis:c.axis,mm:q.mm,error:q.error})}
-    if(refs.length<3||new Set(refs.map(r=>r.axis)).size<2)continue;
-    // At least two distinct dimension lengths; reject duplicated same-line scale votes.
-    if(new Set(refs.map(r=>r.mm)).size<2)continue;
-    const score=refs.length-refs.reduce((n,r)=>n+r.error,0)*.6;
-    if(!best||score>best.score)best={score,refs}
+// Each physical span has one vote, even if printed on opposite faces.
+// Keep the original readout visible when the majority rejects it.
+function metrics(ref){
+  const k=ref.axis==='x'?0:1,[a,b]=ref.points;
+  return [Math.min(a[k],b[k]),Math.max(a[k],b[k])];
+}
+function measure(ref){
+  const [a,b]=metrics(ref);return b-a
+}
+const middle=xs=>{let a=[...xs].sort((a,b)=>a-b);return (a[(a.length-1)>>1]+a[a.length>>1])/2};
+function votesForAxis(lines,axis){
+  let unique=[];
+  const score=d=>d.error??d.readings?.[0]?.error??0;
+  for(const row of lines.filter(d=>d.axis===axis).sort((a,b)=>score(a)-score(b))){
+    const mm=Number(row.mm??row.suggestedMm??row.readings?.[0]?.mm),len=measure(row);
+    if(!(len>=2&&mm>=200&&mm<=100000))continue;
+    const [a,b]=metrics(row),tol=Math.min(7,Math.max(2,.009*len));
+    if(unique.some(x=>Math.abs(a-x.a)<tol&&Math.abs(b-x.b)<tol))continue;
+    unique.push({...row,mm,len,a,b,ratio:mm/len})
   }
-  return best?.refs||[]
+  let best=[],strength=Infinity,tied=false;
+  const sorted=[...unique].sort((a,b)=>a.ratio-b.ratio);
+  // The median must explain every inlier within 2%. A tie is ambiguous.
+  for(let start=0;start<sorted.length;start++){
+    for(let end=start;end<sorted.length;end++){
+      if(sorted[end].ratio/sorted[start].ratio>1.041)break;
+      const group=sorted.slice(start,end+1),v=middle(group.map(d=>d.ratio));
+      const residual=group.map(d=>Math.abs(v/d.ratio-1));
+      if(Math.max(...residual)>.02)continue;
+      const sum=residual.reduce((a,b)=>a+b,0);
+      if(group.length===best.length&&best.length>=2&&Math.abs(v/best[0].ratio-1)>.04)tied=true;
+      if(group.length>best.length||group.length===best.length&&sum<strength){
+        if(group.length>best.length)tied=false;
+        best=group;strength=sum
+      }
+    }
+  }
+  if(tied||best.length<=unique.length/2)best=[];
+  const val=best.length?middle(best.map(d=>d.ratio)):null;
+  const accepted=best.sort((a,b)=>b.len-a.len);
+  return {value:val,accepted,rejected:unique.filter(d=>!best.includes(d)),count:unique.length};
+}
+function audit(lines){
+  const x=votesForAxis(lines,'x'),y=votesForAxis(lines,'y'),good=[...x.accepted,...y.accepted];
+  const complete=x.value&&y.value&&good.length>=3&&new Set(good.map(d=>d.mm)).size>=2;
+  const strong=x.accepted.length>=2&&y.accepted.length>=2;
+  const different=!!(x.value&&y.value&&Math.abs(x.value/y.value-1)>.025);
+  return {x,y,accepted:good,rejected:[...x.rejected,...y.rejected],different,strong,reliable:!!complete&&(strong||!different)};
+}
+function annotate(lines){
+  const a=audit(lines),good=new Set(a.accepted.map(d=>d.id)),bad=new Set(a.rejected.map(d=>d.id));
+  return lines.map(d=>({...d,suggestedMm:good.has(d.id)?d.readings[0].mm:null,rejected:bad.has(d.id),duplicate:!!d.readings.length&&!good.has(d.id)&&!bad.has(d.id)}))
 }
 function detect(rgba,m,focus){
   focus=focus||H.focus(rgba,m);if(!focus.wallBounds)return [];
@@ -359,17 +406,25 @@ function detect(rgba,m,focus){
       let p=hor?[[a.i,l.j],[b.i,l.j]]:[[l.j,a.i],[l.j,b.i]];
       const len=b.i-a.i,side=l.j<near?'上/左':'下/右',distance=l.j<near?near-l.j:l.j-far;
       // Interior extension marks indicate a chain rather than an overall line.
-      let interior=0;for(let i=a.i+15;i<b.i-15;i++){let t=tick(i,l.j);if(t&&t.i===i&&t.score>=8){interior++;i+=12}}
+      let interior=0,cuts=[a.i];for(let i=a.i+15;i<b.i-15;i++){let t=tick(i,l.j);if(t&&t.i===i&&t.score>=8){interior++;cuts.push(i);i+=12}}
+      if(interior&&interior<=15){
+        cuts.push(b.i);
+        for(let i=1;i<cuts.length;i++){
+          const u=cuts[i-1],v=cuts[i];
+          if(v-u<Math.max(45,span*.065))continue;
+          found.push({axis,points:hor?[[u,l.j],[v,l.j]]:[[l.j,u],[l.j,v]],len:v-u,side,distance,segment:true,score:12+l.ink+len/span})
+        }
+      }
       if(distance < (far-near)*.03 || interior>1)continue;
       found.push({axis,points:p,len,side,distance,interior,score:a.score+b.score+l.ink*4+len/span*4-interior*3})
     }
     // Group double-pixel lines; prefer actual tick evidence. Keep separate nested dimensions.
     found.sort((a,b)=>b.score-a.score);let selected=[];
-    for(let c of found){let j=hor?c.points[0][1]:c.points[0][0];if(selected.some(d=>Math.abs(j-(hor?d.points[0][1]:d.points[0][0]))<=3&&Math.abs(c.len-d.len)<12))continue;selected.push(c)}
-    result.push(...selected.sort((a,b)=>b.score-a.score).slice(0,12))
+    for(let c of found){let j=hor?c.points[0][1]:c.points[0][0];if(selected.some(d=>Math.abs(j-(hor?d.points[0][1]:d.points[0][0]))<=3&&Math.abs(c.len-d.len)<12&&Math.abs(c.points[0][hor?0:1]-d.points[0][hor?0:1])<8))continue;selected.push(c)}
+    result.push(...selected.sort((a,b)=>b.score-a.score).slice(0,32))
   }
   const lines=result.sort((a,b)=>a.axis.localeCompare(b.axis)||a.points[0][a.axis==='x'?1:0]-b.points[0][b.axis==='x'?1:0]).map((d,i)=>({...d,id:'D'+(i+1),readings:recognizeLabel(gray,w,h,d)}));
-  const votes=consensus(lines);return lines.map(d=>({...d,suggestedMm:votes.find(v=>v.id===d.id)?.mm||null}))
+  return annotate(lines)
 }
 function calibrate(refs,m){
   if(!refs.every(r=>['x','y'].includes(r.axis)&&Number.isFinite(r.mm)&&r.mm>=200&&r.mm<=100000&&r.len>0))throw Error('请填写有效的图示毫米尺寸');
@@ -407,7 +462,7 @@ function spans(rgba,m,axes,t){
         if(len<half*1.6||!g.members.some(v=>v.start<=mid+t&&v.end>=mid-t))continue;
         // Avoid confusing unrelated furniture and labels inside rooms with dimensions.
         for(let dir of [-1,1]){
-          if(++scanned>500)return [];
+          if(++scanned>500)return annotate(lines);
           let at=g.at,low=Math.round(at+dir*(g.width/2+1))-(dir<0?height:0);
           let line={axis:hor?'x':'y',points:hor?[[l,at],[r,at]]:[[at,l],[at,r]],len,patch:{low,height,half}};
           let best=recognizeLabel(gray,w,h,line)[0];
@@ -418,40 +473,43 @@ function spans(rgba,m,axes,t){
       }
     }
   }
-  const votes=consensus(lines);
-  if(votes.length<4||['x','y'].some(a=>votes.filter(r=>r.axis===a).length<2)||new Set(votes.map(r=>r.mm)).size<3)return [];
-  // Bound the review workload. Repeated labels for the same projected span
-  // cannot serve as independent votes. Prefer longer spans with fewer pixels
-  // of rounding error relative to their length.
-  const unique=[];
+  return annotate(lines)
+}
+// A user checks exactly one displayed span per axis. Never force equality
+// between X and Y. Where several values agree, take their robust median.
+function confirmPair(pair,lines,m,override=false){
+  const used=[],ignored=[],report=[];
   for(const axis of ['x','y']){
-    let chosen=[];
-    for(const d of lines.filter(d=>d.axis===axis&&votes.some(v=>v.id===d.id)).sort((a,b)=>b.len-a.len)){
-      if(chosen.some(c=>Math.abs(c.mid-d.mid)<t&&Math.abs(c.len-d.len)<t))continue;
-      chosen.push(d);
-      if(chosen.length===4)break
-    }
-    if(chosen.length<2)return [];
-    unique.push(...chosen)
+    const chosen=pair.find(d=>d.axis===axis);
+    if(!chosen||!Array.isArray(chosen.points)||chosen.points.length!==2||!chosen.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))||!(chosen.mm>=200&&chosen.mm<=100000&&measure(chosen)>=2))throw Error('请分别核对 X、Y 两段的毫米数和端点。');
+    const a=votesForAxis(lines,axis),ratio=chosen.mm/measure(chosen);
+    const mismatch=a.accepted.length>=2&&Math.abs(a.value/ratio-1)>.02;
+    if(mismatch&&!override)throw Error(axis.toUpperCase()+' 与多数标注相差超过 2%，请换一段或更正读数。');
+    const marked={...chosen,mm:Number(chosen.mm),error:-1,manualCheck:true};
+    const pool=(!mismatch&&a.accepted.length>=2)?[marked,...a.accepted]:[marked];
+    const unique=votesForAxis(pool,axis);
+    let keep=unique.accepted;
+    if(!keep.some(d=>d.manualCheck))keep=[marked];
+    for(const d of keep)used.push({axis,points:d.points,mm:d.mm,source:d.manualCheck?'用户核对':'同向标注中位数',manualCheck:!!d.manualCheck});
+    ignored.push(...[...a.accepted,...a.rejected].filter(d=>!keep.some(k=>k.id===d.id)).map(d=>({axis,mm:d.mm,points:d.points})));
+    report.push({axis,total:a.count,kept:keep.length,override:mismatch});
   }
-  if(new Set(unique.map(d=>d.readings[0].mm)).size<3)return [];
-  return unique.map((d,i)=>({...d,id:'S'+(i+1),suggestedMm:d.readings[0].mm}))
+  const values=A.scaleCheck({calibration:used});
+  const next={...m,calibration:used,scaleX:values.x,scaleY:values.y,axisVerified:true,scaleLocked:true,scaleProposed:false,scaleAssumed:false,omittedDimensions:ignored,scaleReview:report};
+  if(A.scaleCheck(next).warning)throw Error('选择的尺寸互相冲突，请重新核对。');
+  return next
 }
 function propose(lines,m){
   if(m.scaleX||m.scaleY||m.scaleLocked||m.calibration?.length)return null;
-  const refs=lines.filter(x=>x.suggestedMm).map(x=>({...x,mm:x.suggestedMm}));
-  if(refs.length<3||new Set(refs.map(d=>d.mm)).size<2)return null;
-  try{
-    let next=calibrate(refs,m);
-    if(A.scaleCheck(next).diff>1.5||A.scaleCheck(next).max>2)return null;
-    next.scaleLocked=false;next.scaleProposed=true;
-    next.calibration.forEach((c,i)=>c.source=refs[i].patch?'分段标注识读 · 待核对':'外围总尺寸识读 · 待核对');
-    return next
-  }catch{return null}
+  const a=audit(lines);
+  if(!a.reliable)return null;
+  const refs=a.accepted;
+  const calibration=refs.map(r=>({axis:r.axis,mm:r.mm,points:r.points,source:r.patch?'墙段标注估读':r.segment?'分段标注估读':'外围总尺寸估读'}));
+  return {...m,calibration,scaleX:a.x.value,scaleY:a.y.value,axisVerified:false,scaleAssumed:false,scaleProposed:true,scaleLocked:false}
 }
-const api={detect,calibrate,spans,propose};if(typeof module!=='undefined')module.exports=api;else root.ArchDimensions=api;
+const api={detect,calibrate,spans,propose,confirmPair,audit,measure,annotate};if(typeof module!=='undefined')module.exports=api;else root.ArchDimensions=api;
 })(typeof window!=='undefined'?window:globalThis);
-</script><script>/* Scale-independent architectural geometry candidate engine (V0.7).
+</script><script>/* Scale-independent architectural geometry candidate engine (V0.8).
    Classical image processing, no OCR, network, labels, furniture templates or
    inferred physical dimensions. Axis-aligned plan priors; nonorthogonal and
    curved walls are not yet reliably recovered. */
@@ -746,8 +804,8 @@ function run(rgba,base,providedROI,options={}){
   let roomCandidates=C.roomCandidates({...model,openings:[...supplied,...bridge]},roi,{gap:clamp(graph.t*1.50,2,26),minArea:min});
   let rooms=roomCandidates.map((r,i)=>({...r,id:'GR'+(i+1),name:'空间 '+(i+1),kind:'未分类',method:'本地墙带拓扑闭合候选 · 未判定用途',geometryEvidence:'closed'}));
   model.rooms=rooms;model.hybridQuality={cvWalls:walls.length,rooms:rooms.length,closed:rooms.length,evidence:rooms.length,complete:false};
-  model.geometryQuality={version:'0.7',wallCandidates:walls.length,raw:pool.rawCount,filtered:graph.filtered,solid:walls.filter(w=>w.wallEvidence==='solid').length,paired:walls.filter(w=>w.wallEvidence==='paired').length,virtual:bridge.length,line:bridge.filter(v=>v.evidence==='line').length,gap:bridge.filter(v=>v.evidence==='gap').length,closed:rooms.length,scaleKnown:!!pool.scale,color:pool.color,roi,characteristicWidthPx:graph.t,nonorthogonalSupported:false};
-  model.source='V0.7 · 本地几何候选';model.aiReview=false;model.aiNotes=[];
+  model.geometryQuality={version:'0.8',wallCandidates:walls.length,raw:pool.rawCount,filtered:graph.filtered,solid:walls.filter(w=>w.wallEvidence==='solid').length,paired:walls.filter(w=>w.wallEvidence==='paired').length,virtual:bridge.length,line:bridge.filter(v=>v.evidence==='line').length,gap:bridge.filter(v=>v.evidence==='gap').length,closed:rooms.length,scaleKnown:!!pool.scale,color:pool.color,roi,characteristicWidthPx:graph.t,nonorthogonalSupported:false};
+  model.source='V0.8 · 本地几何候选';model.aiReview=false;model.aiNotes=[];
   return model
 }
 // Optional semantics: only name a local polygon on an unambiguous shape match.
@@ -755,7 +813,7 @@ function run(rgba,base,providedROI,options={}){
 function attachSemantics(model,hints){
   const candidates=(hints.rooms||[]).filter(r=>r.kind!=='未分类'&&C.valid(r.points)),match=[];
   function overlap(p,q){let b=bbox([...p,...q]),step=Math.max(2,Math.min(b[2]-b[0],b[3]-b[1])/60),a=0,u=0;for(let y=b[1]+step/2;y<b[3];y+=step)for(let x=b[0]+step/2;x<b[2];x+=step){let i=C.inside([x,y],p),j=C.inside([x,y],q);if(i||j)u++;if(i&&j)a++}return u?a/u:0}
-  for(let r of model.rooms)for(let h of candidates)if(r.geometryEvidence!=='confirmed'&&r.kind==='未分类'&&overlap(r.points,h.points)>=.55)match.push([r,h]);
+  for(let r of model.rooms)for(let h of candidates)if(!r.nameEdited&&r.geometryEvidence!=='confirmed'&&r.kind==='未分类'&&overlap(r.points,h.points)>=.55)match.push([r,h]);
   let n=0;for(let [r,h] of match)if(match.filter(x=>x[0]===r).length===1&&match.filter(x=>x[1]===h).length===1){r.name=h.name+'（待复核）';r.kind=h.kind;r.method+='；AI 用途建议，未更改边界';n++}
   model.aiReview=true;model.aiNotes=['以本地闭合几何为准；AI 仅匹配 '+n+' / '+model.rooms.length+' 个用途建议，未直接采用 AI 墙、门窗或房间轮廓。','未证明完整套内轮廓；候选面积须核对比例和边界。'];return model
 }
@@ -768,12 +826,25 @@ function rebuild(rgba,base,roi){
   let lines=read?D.detect(rgba,base,focus):[];
   let proposed=read&&D.propose(lines,base);
   let model=run(rgba,proposed||base,roi,{focus});
-  if(read&&!proposed&&model.walls.length){
+  if(read&&model.walls.length){
+    // On tight sheets, the first grouping can miss a wing. A structural
+    // bounding box supplies a second search region, never a physical scale.
+    if(!focus.wallBounds&&model.walls.length>=6&&model.rooms.length){
+      const wallBounds=bbox(model.walls.flatMap(w=>w.points));
+      lines=D.detect(rgba,base,{wallBounds});
+      const candidate=D.propose(lines,base);
+      if(candidate){proposed=candidate;model=run(rgba,candidate,roi,{focus})}
+    }
     const axes=[...model.walls,...model.pixelClosures].map(w=>axis(w.points));
     const spans=D.spans(rgba,model,axes,model.geometryQuality.characteristicWidthPx);
-    proposed=D.propose(spans,base);
-    if(proposed){lines=spans;model=run(rgba,proposed,roi,{focus})}
+    if(spans.length){
+      const combined=[...lines,...spans],next=D.propose(combined,base);
+      lines=combined;
+      if(next){model=run(rgba,next,roi,{focus})}
+      else if(proposed)model=run(rgba,base,roi,{focus})
+    }
   }
+  model.geometryQuality.cropped=!fullPlan;
   return {model,lines}
 }
 // Clip a simple room along one orthogonal functional boundary. Refuse cuts

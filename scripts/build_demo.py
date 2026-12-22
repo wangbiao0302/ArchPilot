@@ -15,7 +15,7 @@ for source, target in [('ui', 'demo'), ('review', 'review')]:
     html = (src / (source + '.html')).read_text()
     for key, name in [('CORE', 'core'), ('ARCH', 'architecture'), ('CASE', None),
                       ('AI', 'ai'), ('HYBRID', 'hybrid'), ('DIMENSIONS', 'dimensions'),
-                      ('GEOMETRY', 'geometry'), ('APP', 'app'), ('REVIEW', 'review')]:
+                      ('LABELS', 'labels'), ('SUITE', 'suite'), ('GEOMETRY', 'geometry'), ('APP', 'app'), ('REVIEW', 'review')]:
         marker = '/*' + key + '*/'
         if marker in html:
             value = payload if name is None else (src / (name + '.js')).read_text()

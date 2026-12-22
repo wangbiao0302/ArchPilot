@@ -22,7 +22,7 @@ function pixelBands(rgba,m,roi,maxFraction=.04){
 // Find a dominant connected group of thick straight bands; abstain for ambiguous sheets.
 // Margin retains typical perimeter dimension chains. The suggested crop is always editable.
 function focus(rgba,m){
-  let all=[0,0,m.width,m.height],bands=pixelBands(rgba,m,all),gap=Math.min(m.width,m.height)*.10;
+  let all=[0,0,m.width,m.height],bands=pixelBands(rgba,m,all),gap=Math.min(m.width,m.height)*.16;
   const near=(a,b)=>Math.max(0,Math.max(a[0],b[0])-Math.min(a[2],b[2]))<=gap&&Math.max(0,Math.max(a[1],b[1])-Math.min(a[3],b[3]))<=gap;
   let seen=new Set(),groups=[];
   for(let i=0;i<bands.length;i++){if(seen.has(i))continue;let q=[i];seen.add(i);for(let k=0;k<q.length;k++)for(let j=0;j<bands.length;j++)if(!seen.has(j)&&near(bands[q[k]].b,bands[j].b)){seen.add(j);q.push(j)}

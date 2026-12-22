@@ -4,9 +4,9 @@
 
 ArchPilot is an independent research prototype exploring how architectural domain knowledge can help convert raster residential floor plans into editable geometry, meaningful room boundaries, and explicit area calculations. It combines computational geometry, classical computer vision, wall-axis priors, and an interactive human-in-the-loop workflow.
 
-**V0.7 · Interactive review and local dimension estimates**
+**V0.8 · Two-axis review, editable room schedules and provisional suite outlines**
 
-[Open the English study](https://wangbiao0302.github.io/ArchPilot/review.html?v=07) · [Open the Chinese editor](https://wangbiao0302.github.io/ArchPilot/demo.html?v=07) · [Validation](docs/validation-v07.md)
+[Open the English study](https://wangbiao0302.github.io/ArchPilot/review.html?v=08) · [Open the Chinese editor](https://wangbiao0302.github.io/ArchPilot/demo.html?v=08) · [Validation](docs/validation-v08.md)
 
 Start with the reviewed E138 case. Select a zone to see it highlighted in the source, then choose **Run extraction**. This computes a new drawing directly from pixels. **Try a plan** runs the same local pipeline on a different PNG, JPEG or WebP. Exporting DXF uses the visible version of the geometry.
 
@@ -23,11 +23,12 @@ On E138, 10 of the 16 reviewed zones matched the 12 extracted regions at sampled
 
 ## Local geometry and review
 
-- Start with **提取墙体与面积** on an imported raster; no invite, OCR, furniture symbols or physical scale required. It proposes multilevel filled/parallel-line wall bands, structural junctions and virtual closures, then extracts closed interior regions. Open spaces need not be artificially divided into named rooms.
-- Room use is unknown unless reviewed; optional Qwen semantic labels are matched to unique local closed polygons by a sampled IoU threshold of 0.55. They do not replace local boundaries. If no local regions close, the older AI path can show non-measured semantic hints.
-- Unknown scale: keep geometry in pixels, no square metres; explicitly export a **unitless DXF** (`$INSUNITS=0`). Calibrate a known reference to export in millimetres. Candidate closed areas are separate from confirmed/classified usable area. No automatic suite area or yield is invented when enclosure/semantics are missing.
-- [Validation and limitations](docs/validation-v07.md) covers the development fixtures and the public reference. Real marketing plans remain difficult. The synthetic fixtures are not an independent or representative benchmark.
-- Backend, D1 invitation mechanism, quota controls and provider secrets are unchanged; offline processing does not call the model.
+- Select **导入户型图** and **一键识别**. Local extraction uses straight wall bands and virtual closures. The editor also tries common Chinese room labels and a clearly printed gross area. Unreadable information stays editable.
+- Check the proposed horizontal and vertical spans, or select another wall or two endpoints. The two scales are computed independently. Competing dimensions are compared to the same-axis median. Verify any override against the source.
+- Edit each room name or category directly in the schedule. The checkboxes change the selected net sum. The automatic suite follows the outer wall axes, includes half the balcony and excludes bay windows and equipment. The gross area is optional. Drawings without a denominator have no efficiency figure.
+- Missing scales allow a unitless DXF. Confirm both scale factors for metric output. Open areas may require manual subdivision. Optional Qwen suggestions only fill unresolved local uses on a unique spatial match when local geometry exists.
+- [Validation and limitations](docs/validation-v08.md) covers the public reference, measurement assumptions and reproducible checks.
+- The existing invitation controls and secrets remain server-side. Local recognition uses no model credits.
 
 ## V0.4: Optional live AI
 - Public demo: free reviewed sample, manual editing, rule-based reconstruction, areas and DXF.
@@ -76,8 +77,8 @@ The example applies a user-defined estimation convention: balcony half area; bay
 2. Switch between **Original (原图)**, **Overlay (叠加)** and **Reconstruction (复原图)**.
 3. Toggle **Wall axes (墙体轴线)** and **Suite outline (套内轮廓)** in the canvas toolbar.
 4. Select a room or an outline to inspect/edit its properties and geometry. The right panel separates net use area, total zone area, suite-axis area, and estimated efficiency.
-5. Use **Export DXF (导出 DXF)**, **Area CSV (面积 CSV)**, or **Save project (项目 JSON)**.
-6. For a new image, use **Import image (导入户型图片)**, then **提取墙体与面积**. Check the original numeral crops via **核对尺寸**. If there is no consistent dimension evidence, use two-point calibration or export without units.
+5. Use **Export DXF (导出 DXF)**, **Area CSV (面积 CSV)**, or **Save project (保存项目)**.
+6. For a new image, use **Import image (导入户型图)**, then **一键识别**. Check the original numeral crops via **核对尺寸**. If there is no consistent dimension evidence, use two-point calibration or export without units.
 7. Select a region and confirm its use after inspecting the boundary. **分区** cuts a connected zone along a horizontal or vertical line without adding a wall. Undo remains available.
 
 ## Reproduce and test
@@ -85,6 +86,9 @@ The example applies a user-defined estimation convention: balcony half area; bay
 Requires Node.js and Python 3 (standard library for building the HTML).
 
 ```bash
+node tests/test_workflow.js
+node tests/test_dimensions.js
+node tests/test_hybrid.js
 node tests/test_revision.js
 node tests/test_reference.js # ImageMagick with WebP support
 node tests/geometry_benchmark.js
@@ -98,7 +102,7 @@ node scripts/export_example.js
 
 The tests cover polygon area, overlaps, nominal wall priors, virtual opening closure on synthetic geometry, independent suite accounting, calibration warnings, and mock UI interactions. The example DXF was independently parsed/audited using ezdxf (zero audit errors or fixes).
 
-See [the current development results](docs/validation-v07.md) for the scoring method, evidence requirements and limitations.
+See [the current development results](docs/validation-v08.md) for the scoring method, evidence requirements and limitations.
 
 ## Repository structure
 

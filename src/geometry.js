@@ -1,4 +1,4 @@
-/* Scale-independent architectural geometry candidate engine (V0.7).
+/* Scale-independent architectural geometry candidate engine (V0.8).
    Classical image processing, no OCR, network, labels, furniture templates or
    inferred physical dimensions. Axis-aligned plan priors; nonorthogonal and
    curved walls are not yet reliably recovered. */
@@ -293,8 +293,8 @@ function run(rgba,base,providedROI,options={}){
   let roomCandidates=C.roomCandidates({...model,openings:[...supplied,...bridge]},roi,{gap:clamp(graph.t*1.50,2,26),minArea:min});
   let rooms=roomCandidates.map((r,i)=>({...r,id:'GR'+(i+1),name:'空间 '+(i+1),kind:'未分类',method:'本地墙带拓扑闭合候选 · 未判定用途',geometryEvidence:'closed'}));
   model.rooms=rooms;model.hybridQuality={cvWalls:walls.length,rooms:rooms.length,closed:rooms.length,evidence:rooms.length,complete:false};
-  model.geometryQuality={version:'0.7',wallCandidates:walls.length,raw:pool.rawCount,filtered:graph.filtered,solid:walls.filter(w=>w.wallEvidence==='solid').length,paired:walls.filter(w=>w.wallEvidence==='paired').length,virtual:bridge.length,line:bridge.filter(v=>v.evidence==='line').length,gap:bridge.filter(v=>v.evidence==='gap').length,closed:rooms.length,scaleKnown:!!pool.scale,color:pool.color,roi,characteristicWidthPx:graph.t,nonorthogonalSupported:false};
-  model.source='V0.7 · 本地几何候选';model.aiReview=false;model.aiNotes=[];
+  model.geometryQuality={version:'0.8',wallCandidates:walls.length,raw:pool.rawCount,filtered:graph.filtered,solid:walls.filter(w=>w.wallEvidence==='solid').length,paired:walls.filter(w=>w.wallEvidence==='paired').length,virtual:bridge.length,line:bridge.filter(v=>v.evidence==='line').length,gap:bridge.filter(v=>v.evidence==='gap').length,closed:rooms.length,scaleKnown:!!pool.scale,color:pool.color,roi,characteristicWidthPx:graph.t,nonorthogonalSupported:false};
+  model.source='V0.8 · 本地几何候选';model.aiReview=false;model.aiNotes=[];
   return model
 }
 // Optional semantics: only name a local polygon on an unambiguous shape match.
@@ -302,7 +302,7 @@ function run(rgba,base,providedROI,options={}){
 function attachSemantics(model,hints){
   const candidates=(hints.rooms||[]).filter(r=>r.kind!=='未分类'&&C.valid(r.points)),match=[];
   function overlap(p,q){let b=bbox([...p,...q]),step=Math.max(2,Math.min(b[2]-b[0],b[3]-b[1])/60),a=0,u=0;for(let y=b[1]+step/2;y<b[3];y+=step)for(let x=b[0]+step/2;x<b[2];x+=step){let i=C.inside([x,y],p),j=C.inside([x,y],q);if(i||j)u++;if(i&&j)a++}return u?a/u:0}
-  for(let r of model.rooms)for(let h of candidates)if(r.geometryEvidence!=='confirmed'&&r.kind==='未分类'&&overlap(r.points,h.points)>=.55)match.push([r,h]);
+  for(let r of model.rooms)for(let h of candidates)if(!r.nameEdited&&r.geometryEvidence!=='confirmed'&&r.kind==='未分类'&&overlap(r.points,h.points)>=.55)match.push([r,h]);
   let n=0;for(let [r,h] of match)if(match.filter(x=>x[0]===r).length===1&&match.filter(x=>x[1]===h).length===1){r.name=h.name+'（待复核）';r.kind=h.kind;r.method+='；AI 用途建议，未更改边界';n++}
   model.aiReview=true;model.aiNotes=['以本地闭合几何为准；AI 仅匹配 '+n+' / '+model.rooms.length+' 个用途建议，未直接采用 AI 墙、门窗或房间轮廓。','未证明完整套内轮廓；候选面积须核对比例和边界。'];return model
 }
@@ -315,12 +315,25 @@ function rebuild(rgba,base,roi){
   let lines=read?D.detect(rgba,base,focus):[];
   let proposed=read&&D.propose(lines,base);
   let model=run(rgba,proposed||base,roi,{focus});
-  if(read&&!proposed&&model.walls.length){
+  if(read&&model.walls.length){
+    // On tight sheets, the first grouping can miss a wing. A structural
+    // bounding box supplies a second search region, never a physical scale.
+    if(!focus.wallBounds&&model.walls.length>=6&&model.rooms.length){
+      const wallBounds=bbox(model.walls.flatMap(w=>w.points));
+      lines=D.detect(rgba,base,{wallBounds});
+      const candidate=D.propose(lines,base);
+      if(candidate){proposed=candidate;model=run(rgba,candidate,roi,{focus})}
+    }
     const axes=[...model.walls,...model.pixelClosures].map(w=>axis(w.points));
     const spans=D.spans(rgba,model,axes,model.geometryQuality.characteristicWidthPx);
-    proposed=D.propose(spans,base);
-    if(proposed){lines=spans;model=run(rgba,proposed,roi,{focus})}
+    if(spans.length){
+      const combined=[...lines,...spans],next=D.propose(combined,base);
+      lines=combined;
+      if(next){model=run(rgba,next,roi,{focus})}
+      else if(proposed)model=run(rgba,base,roi,{focus})
+    }
   }
+  model.geometryQuality.cropped=!fullPlan;
   return {model,lines}
 }
 // Clip a simple room along one orthogonal functional boundary. Refuse cuts
