@@ -4,9 +4,13 @@
 
 ArchPilot is an independent research prototype exploring how architectural domain knowledge can help convert raster residential floor plans into editable geometry, meaningful room boundaries, and explicit area calculations. It combines computational geometry, classical computer vision, wall-axis priors, and an interactive human-in-the-loop workflow.
 
-**Current version: V0.6 alpha — scale-independent, offline wall topology and geometry (experimental)**
+**V0.7 · Interactive review and local dimension estimates**
 
-> Research prototype, not a production AI model or a certified floor-area survey. The E138 example is visually assisted and reviewed; it is not the output of an end-to-end automatic recognition pipeline.
+[Open the English study](https://wangbiao0302.github.io/ArchPilot/review.html?v=07) · [Open the Chinese editor](https://wangbiao0302.github.io/ArchPilot/demo.html?v=07) · [Validation](docs/validation-v07.md)
+
+Start with the reviewed E138 case. Select a zone to see it highlighted in the source, then choose **Run extraction**. This computes a new drawing directly from pixels. **Try a plan** runs the same local pipeline on a different PNG, JPEG or WebP. Exporting DXF uses the visible version of the geometry.
+
+On E138, 10 of the 16 reviewed zones matched the 12 extracted regions at sampled IoU ≥ 0.70. The open living area and the bedroom suite still need functional divisions. The case was used during development. An independent real-world accuracy estimate is still pending.
 
 ## Try it
 
@@ -17,12 +21,12 @@ ArchPilot is an independent research prototype exploring how architectural domai
 
 ![E138 reviewed reconstruction with suite boundaries](docs/e138-preview.jpg)
 
-## V0.6 alpha — general geometry without labels or a model
+## Local geometry and review
 
-- Start with **离线几何复原（免费）** on an imported raster; no invite, OCR, furniture symbols or physical scale required. It proposes multilevel filled/parallel-line wall bands, structural junctions and virtual closures, then extracts closed interior regions. Open spaces need not be artificially divided into named rooms.
+- Start with **提取墙体与面积** on an imported raster; no invite, OCR, furniture symbols or physical scale required. It proposes multilevel filled/parallel-line wall bands, structural junctions and virtual closures, then extracts closed interior regions. Open spaces need not be artificially divided into named rooms.
 - Room use is unknown unless reviewed; optional Qwen semantic labels are matched to unique local closed polygons by a sampled IoU threshold of 0.55. They do not replace local boundaries. If no local regions close, the older AI path can show non-measured semantic hints.
 - Unknown scale: keep geometry in pixels, no square metres; explicitly export a **unitless DXF** (`$INSUNITS=0`). Calibrate a known reference to export in millimetres. Candidate closed areas are separate from confirmed/classified usable area. No automatic suite area or yield is invented when enclosure/semantics are missing.
-- [Validation and limitations](docs/validation-v06.md): 26 generated synthetic cases plus two real-plan diagnostic runs. Real marketing plans remain difficult. The synthetic fixtures are not an independent or representative benchmark.
+- [Validation and limitations](docs/validation-v07.md) covers the development fixtures and the public reference. Real marketing plans remain difficult. The synthetic fixtures are not an independent or representative benchmark.
 - Backend, D1 invitation mechanism, quota controls and provider secrets are unchanged; offline processing does not call the model.
 
 ## V0.4: Optional live AI
@@ -73,13 +77,17 @@ The example applies a user-defined estimation convention: balcony half area; bay
 3. Toggle **Wall axes (墙体轴线)** and **Suite outline (套内轮廓)** in the canvas toolbar.
 4. Select a room or an outline to inspect/edit its properties and geometry. The right panel separates net use area, total zone area, suite-axis area, and estimated efficiency.
 5. Use **Export DXF (导出 DXF)**, **Area CSV (面积 CSV)**, or **Save project (项目 JSON)**.
-6. For a new image, use **Import image (导入户型图片)**, supply real dimension references, complete calibration, and run **One-click wall/space recognition (一键识别墙轴与空间)**. Inspect the provisional result and correct incomplete geometry.
+6. For a new image, use **Import image (导入户型图片)**, then **提取墙体与面积**. Check the original numeral crops via **核对尺寸**. If there is no consistent dimension evidence, use two-point calibration or export without units.
+7. Select a region and confirm its use after inspecting the boundary. **分区** cuts a connected zone along a horizontal or vertical line without adding a wall. Undo remains available.
 
 ## Reproduce and test
 
 Requires Node.js and Python 3 (standard library for building the HTML).
 
 ```bash
+node tests/test_revision.js
+node tests/test_reference.js # ImageMagick with WebP support
+node tests/geometry_benchmark.js
 node tests/test_architecture.js
 node tests/test_ui_mock.js
 node tests/test_ai.js
@@ -90,7 +98,7 @@ node scripts/export_example.js
 
 The tests cover polygon area, overlaps, nominal wall priors, virtual opening closure on synthetic geometry, independent suite accounting, calibration warnings, and mock UI interactions. The example DXF was independently parsed/audited using ezdxf (zero audit errors or fixes).
 
-The initial test suite does **not** establish real-world recognition accuracy or full browser end-to-end reliability. On the complex E138 sales plan, the experimental automatic pipeline recovered only one enclosed candidate, so the manually reviewed case is retained. The current baseline is therefore an honest failure case for improving automatic reconstruction.
+See [the current development results](docs/validation-v07.md) for the scoring method, evidence requirements and limitations.
 
 ## Repository structure
 
@@ -109,7 +117,7 @@ The initial test suite does **not** establish real-world recognition accuracy or
 
 - V0.4: OCR of numeric dimensions, geometric association with dimension lines, multiple-reference scale estimation.
 - V0.5: learned wall/opening segmentation, semantic room recognition, stronger graph-based spatial reconstruction.
-- V0.6: multi-plan benchmark with manually annotated CAD ground truth; evaluate wall precision/recall, room polygon IoU, area error, scale error and topology completeness.
+- Planned validation with a multi-plan benchmark with manually annotated CAD ground truth; evaluate wall precision/recall, room polygon IoU, area error, scale error and topology completeness.
 - Future: an agent that orchestrates perception, geometry generation, verification and export, with uncertainty and human corrections recorded.
 
 ## Provenance and limitations
@@ -120,7 +128,7 @@ The project originates from architectural design practice. The code and prototyp
 
 The live workflow now suggests an editable image ROI, sends a cropped drawing for compact Qwen semantic hints (dimensions, room boxes/polygons, openings and independent outline hypotheses), and derives straight wall-band candidates in the browser. It maps crop-normalized coordinates back to the full-resolution image, matches semantic regions to local closed components when their extents agree, and otherwise cautiously snaps orthogonal room edges to nearby pixel-derived wall faces. It rejects overlaps, preserves the original drawing, and offers a non-destructive preview. Missing calibrated areas are blank, not zero. A confirmed single-direction isotropic scale is explicitly marked as an assumption. A partial DXF requires user confirmation.
 
-Run `node tests/test_hybrid.js` for a two-room synthetic fixture; run `python scripts/benchmark_hybrid.py` (Pillow + Node) for an E138 pixel-band benchmark. With previously reviewed scale and ROI, the pixel method detects 42 wall-band candidates, 34 of which match a reviewed band within 7 px axis distance and at least 50% overlap of the shorter segment (not a one-to-one accuracy metric); it alone closes only one region. Providing reviewed semantics as **oracle inputs**, not model outputs, tests the correction pipeline and yields 16 candidate rooms, 9 with wall/closure evidence. This does not validate automatic segmentation or Qwen accuracy. The new D125 drawing has not yet been tested on its full-resolution source. The previous reviewed E138 example is unchanged.
+Run `node tests/test_hybrid.js` for a two-room synthetic fixture; run `python scripts/benchmark_hybrid.py` (Pillow + Node) for an E138 pixel-band benchmark. With previously reviewed scale and ROI, the pixel method detects 42 wall-band candidates, 34 of which match a reviewed band within 7 px axis distance and at least 50% overlap of the shorter segment (not a one-to-one accuracy metric); it alone closes only one region. Providing reviewed semantics as **oracle inputs**, not model outputs, tests the correction pipeline and yields 16 candidate rooms, 9 with wall/closure evidence. This does not validate automatic segmentation or Qwen accuracy. The previous reviewed E138 example is unchanged.
 
 The new request profile caps output at 4096 tokens, uses the existing invitation controls, one reserved call, streaming and no automatic retries. Deploy the updated single-file Worker and refresh GitHub Pages. Older clients continue using the original profile. No keys or codes in the public site.
 
@@ -130,7 +138,6 @@ The new request profile caps output at 4096 tokens, uses the existing invitation
 - Expanded vertical focus margin retains lower dimension chains. Upload preserves source resolution up to 2400 pixels.
 - Pixel-supported collinear gap closures are virtual topology, not walls or classified door/windows. Semantic boxes lacking actual closed geometry are only hints; their areas are excluded and DXF exports them on VIRTUAL_ROOM without area labels. Unclassified local areas are also excluded until classified. Human-confirmed room boundaries can be counted.
 - Local re-evaluation of an adopted hybrid project with confirmed dimensions requires no second AI request. It remains experimental.
-- One private D125 marketing plan (1392 × 2048 pixels, not included in the public repository): local method detected 4 total dimension references (7500, 9000, 13500, 14400 mm), all correct against visual inspection; 15.74255 and 15.73599 mm/px, maximum reference residual 0.123%, X/Y difference 0.042%. Local extraction produced 40 wall hypotheses and 10 virtual gap continuations; **only one closed unclassified component (bay window), not a complete reconstruction**. No room or suite total is reported from this run. This is a single-image feasibility test, not a measured general accuracy rate.
 - Existing V0.5 Cloudflare backend remains compatible; no Worker or secret changes needed.
 
 Run `node tests/test_dimensions.js` for synthetic invariants, or `python scripts/benchmark_dimensions.py /path/to/your-image.webp` locally for a new plan. The benchmark does not upload the image.

@@ -1,4 +1,4 @@
-/* Scale-independent architectural geometry candidate engine (V0.6 alpha).
+/* Scale-independent architectural geometry candidate engine (V0.7).
    Classical image processing, no OCR, network, labels, furniture templates or
    inferred physical dimensions. Axis-aligned plan priors; nonorthogonal and
    curved walls are not yet reliably recovered. */
@@ -6,6 +6,7 @@
 const C=typeof module!=='undefined'?require('./core'):root.Recon;
 const H=typeof module!=='undefined'?require('./hybrid'):root.ArchHybrid;
 const A=typeof module!=='undefined'?require('./architecture'):root.Arch;
+const D=typeof module!=='undefined'?require('./dimensions'):root.ArchDimensions;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),med=x=>{let v=[...x].sort((a,b)=>a-b);return v.length?(v[(v.length-1)>>1]+v[v.length>>1])/2:null};
 const bbox=p=>[Math.min(...p.map(q=>q[0])),Math.min(...p.map(q=>q[1])),Math.max(...p.map(q=>q[0])),Math.max(...p.map(q=>q[1]))];
 const len=a=>a.end-a.start,ov=(a,b)=>Math.max(0,Math.min(a.end,b.end)-Math.max(a.start,b.start));
@@ -23,18 +24,52 @@ function wallPool(rgba,m,roi,px){
   // Width priors bound processing search only; no nominal wall thickness is imposed.
   let minW=scale?clamp(Math.ceil(75/scale),2,Math.max(2,span*.025)):Math.max(2,Math.ceil(span*.006));
   let maxW=scale?clamp(Math.ceil(420/scale),Math.max(4,minW+1),span*.08):Math.max(5,Math.ceil(span*.055));
-  let minL=scale?Math.max(8,Math.min(Math.floor(600/scale),span*.055)):Math.max(10,Math.floor(span*.05));
-  let levels=[.45,.65,.83,.91].map(f=>Math.max(35,Math.round(px.bg*f))),raw=[];
+  let minL=Math.max(10,Math.round(span*.033));
+  let levels=[.61,.68].map(f=>Math.max(35,Math.round(px.bg*f))),raw=[];
+  // Colored zoning, including pale fills, must not form structural bars.
+  let chromatic=0, samples=0;
+  for(let i=0;i<rgba.length;i+=44){samples++;if(Math.max(rgba[i],rgba[i+1],rgba[i+2])-Math.min(rgba[i],rgba[i+1],rgba[i+2])>32)chromatic++}
+  const color=chromatic/samples>.035;
+  if(color){
+    let ink=new Uint8ClampedArray(rgba.length).fill(255);
+    for(let i=0;i<rgba.length;i+=4){
+      let a=rgba[i],b=rgba[i+1],c=rgba[i+2],k=i/4;
+      if(Math.max(a,b,c)-Math.min(a,b,c)<43&&px.gray[k]<155)ink[i]=ink[i+1]=ink[i+2]=0;
+    }
+    // Keep intact bands before connecting overprinted or dashed strokes.
+    for(let b of C.wallCandidates(ink,m.width,m.height,roi,{threshold:128,minLen:minL,minThick:Math.max(3,Math.round(span*.0055)),maxThick:maxW})){
+      let a=axis(b.points);
+      if(len(a)>=a.width*2.4)raw.push({...a,source:'solid'});
+    }
+    // Reject isolated type and thin graphic strokes before bridging interruptions.
+    let width=m.width,height=m.height,n=width+1,sum=new Int32Array((height+1)*n);
+    for(let y=0;y<height;y++){let run=0;for(let x=0;x<width;x++){run+=!ink[4*(y*width+x)];sum[(y+1)*n+x+1]=sum[y*n+x+1]+run}}
+    let b=Math.max(1,Math.floor(span*.0022)),d=2*b+1;
+    for(let y=b;y<height-b;y++)for(let x=b;x<width-b;x++){let j=(y-b)*n+x-b,k=4*(y*width+x);
+      if(sum[j+d*n+d]+sum[j]-sum[j+d*n]-sum[j+d]<d*d*.62)ink[k]=ink[k+1]=ink[k+2]=255
+    }
+    // Close pinholes and short interruptions across dashed overprints.
+    for(let vert of [true,false]){let step=vert?m.width:1;
+      for(let j=0;j<(vert?m.width:m.height);j++){
+        let last=-1000,off=vert?j:j*m.width;
+        for(let u=0;u<(vert?m.height:m.width);u++)if(!ink[4*(off+u*step)]){
+          if(u-last<span*.011)for(let v=last+1;v<u;v++)ink[4*(off+v*step)]=ink[4*(off+v*step)+1]=ink[4*(off+v*step)+2]=0;last=u;
+        }
+      }
+    }
+    rgba=ink;levels=[128];minW=Math.max(3,Math.round(span*.0055));minL=Math.round(span*.031);
+  }
   const add=(a,source)=>{if(len(a)<minL||a.width<1||len(a)<a.width*2.4)return;raw.push({...a,source})};
   // Multiple contrast levels: dark load-bearing walls and lighter partitions.
   for(let th of [...new Set(levels)]) {
     for(let b of C.wallCandidates(rgba,m.width,m.height,roi,{threshold:th,minLen:minL,minThick:minW,maxThick:maxW}))add(axis(b.points),'solid');
   }
+  if(raw.length<4&&!color)for(let b of C.wallCandidates(rgba,m.width,m.height,roi,{threshold:Math.round(px.bg*.86),minLen:minL,minThick:minW,maxThick:maxW}))add(axis(b.points),'solid');
   // Parallel double-line walls. Both strokes must have similar endpoints and a
   // narrow physical/image-space separation; structural graph below rejects
   // isolated pairs (including much furniture/dimension linework).
   let thin=[];
-  for(let th of [Math.round(px.bg*.62),Math.round(px.bg*.84)]){
+  for(let th of (color?[]:[Math.round(px.bg*.62),Math.round(px.bg*.84)])){
     for(let b of C.wallCandidates(rgba,m.width,m.height,roi,{threshold:th,minLen:Math.max(minL,Math.round(span*.055)),minThick:1,maxThick:Math.max(2,minW)})){
       let a=axis(b.points);if(!thin.some(q=>a.h===q.h&&Math.abs(a.at-q.at)<=1.5&&ov(a,q)>Math.min(len(a),len(q))*.85))thin.push(a)
     }
@@ -53,10 +88,20 @@ function wallPool(rgba,m,roi,px){
   raw.sort((a,b)=>(b.source==='solid'?1:0)-(a.source==='solid'?1:0)||len(b)*b.width-len(a)*a.width);
   let unique=[];
   for(let a of raw){
+    if(color){
+      // Do not let gap filling turn a line of text into a solid wall.
+      let n=0,dark=0;
+      for(let u=a.start;u<a.end;u+=2)for(let v of [-.32,0,.32]){
+        n++;if(px.at(a.h?u:a.at+a.width*v,a.h?a.at+a.width*v:u)<155)dark++
+      }
+      if(dark<n*.54)continue;
+      const prior=unique.find(b=>a.h===b.h&&Math.abs(a.at-b.at)<Math.min(a.width,b.width)*.42&&ov(a,b)>0&&Math.min(a.width,b.width)>.6*Math.max(a.width,b.width));
+      if(prior){prior.start=Math.min(prior.start,a.start);prior.end=Math.max(prior.end,a.end);continue}
+    }
     const dup=unique.some(b=>a.h===b.h&&Math.abs(a.at-b.at)<=Math.max(2,Math.max(a.width,b.width)*.48)&&ov(a,b)>=Math.min(len(a),len(b))*.87&&Math.min(a.width,b.width)/Math.max(a.width,b.width)>.32);
     if(!dup)unique.push(a);if(unique.length>=280)break
   }
-  return {axes:unique,thin,minW,maxW,minL,span,scale,rawCount:raw.length}
+  return {axes:unique,thin,color,minW,maxW,minL,span,scale,rawCount:raw.length}
 }
 function structure(pool,px){
   const solid=pool.axes.filter(a=>a.source==='solid'),paired=pool.axes.filter(a=>a.source==='paired'),span=pool.span;
@@ -69,7 +114,7 @@ function structure(pool,px){
     if(a.h===b.h){let d=Math.abs(a.at-b.at),gap=Math.max(0,Math.max(a.start,b.start)-Math.min(a.end,b.end));return d<=Math.max(t*.65,(a.width+b.width)*.42)&&(gap<=Math.min(span*.13,t*9)||(px&&gap<=span*.38&&lineSupport(a.start<b.start?a:b,a.start<b.start?b:a,(a.at+b.at)/2,t,px)>=.80))}
     let h=a.h?a:b,v=a.h?b:a,tol=Math.max(2,t*.9,(h.width+v.width)*.45);
     let d1=Math.max(0,h.start-v.at,v.at-h.end),d2=Math.max(0,v.start-h.at,h.at-v.end);
-    return d1<=tol&&d2<=tol||((d1<=tol||d2<=tol)&&Math.max(d1,d2)<=Math.min(span*.12,pool.scale?1400/pool.scale:t*8)&&Math.min(len(h),len(v))>=t*4&&Math.min(h.width,v.width)>=t*.6)
+    return d1<=tol&&d2<=tol||((d1<=tol||d2<=tol)&&Math.max(d1,d2)<=Math.min(span*.12,pool.scale?1400/pool.scale:t*8)&&Math.min(len(h),len(v))>=t*4&&Math.min(h.width,v.width)>=t*.4)
   }
   for(let i=0;i<axes.length;i++)for(let j=i+1;j<axes.length;j++)if(join(axes[i],axes[j])){adj[i].push(j);adj[j].push(i);if(axes[i].h!==axes[j].h){degree[i]++;degree[j]++}}
   let groups=[],seen=new Set();
@@ -87,7 +132,7 @@ function structure(pool,px){
   const accepted=[...keep].map(i=>({...axes[i],connections:adj[i].filter(j=>keep.has(j)).length,crossConnections:degree[i]}));
   // Supplement with paired outlines only when their two ends anchor to distinct
   // structural bands. An isolated outlined plan can use its own large paired graph.
-  if(axes===solid)for(const a of paired){
+  if(axes===solid&&solid.length<10)for(const a of paired){
     if(a.width<t*.55||a.width>t*2.7||len(a)<Math.max(t*5,span*.065)||accepted.some(b=>a.h===b.h&&Math.abs(a.at-b.at)<Math.max(t,b.width)*.8&&ov(a,b)>len(a)*.48))continue;
     let start=accepted.filter(b=>anchor(a,a.start,b,t)),end=accepted.filter(b=>anchor(a,a.end,b,t));
     if(start.some(x=>end.some(y=>x!==y)))accepted.push({...a,connections:2,crossConnections:2})
@@ -109,9 +154,21 @@ function lineSupport(a,b,at,width,px){
     if(total&&maxGap<=Math.max(3,total*.13))best=Math.max(best,count/total)
   }return best
 }
+// Fills can be darker than the luminance threshold over the entire room.
+// Require an edge (including a colour transition or sill) *along* the gap.
+function edgeSupport(a,b,at,t,px){
+  let n=0,k=0;
+  for(let u=a.end+1;u<b.start;u+=2){
+    const sample=d=>px.at(a.h?u:at+d*t,a.h?at+d*t:u);
+    const l=sample(-.76),r=sample(.76);
+    if(Math.abs(l-r)>14||[-.5,-.18,0,.18,.5].some(d=>Math.abs(sample(d)-(l+r)/2)>19))k++;
+    n++
+  }
+  return n?k/n:0
+}
 function closures(axes,pool,width,px){
   const result=[],span=pool.span,scale=pool.scale,small=Math.max(2,width*.95),doorMax=scale?Math.min(span*.14,1400/scale):Math.min(span*.12,width*9);
-  const longMax=scale?Math.min(span*.50,6000/scale):span*.36;
+  const longMax=scale?Math.min(span*.55,6500/scale):span*.50;
   const seen=new Set();
   function add(p,q,kind,evidence){if(Math.hypot(p[0]-q[0],p[1]-q[1])<.8)return;const key=[...p,...q].map(x=>Math.round(x/2)).join(',');if(seen.has(key))return;seen.add(key);result.push({id:'G'+(result.length+1),kind:'virtual',points:[p,q],evidence,note:kind})}
   // Close junctions with short virtual connectors rather than widening actual wall geometry.
@@ -130,7 +187,7 @@ function closures(axes,pool,width,px){
     // Only the nearest collinear partner: avoid closure across another wall.
     if(axes.some(c=>c!==a&&c!==b&&c.h===a.h&&Math.abs(c.at-(a.at+b.at)/2)<tol&&c.start<b.start-1&&c.end>a.end+1))continue;
     let evidence=gap>small?lineSupport(a,b,(a.at+b.at)/2,width,px):0;
-    if(evidence>=.80)add(point(a,a.end),point(b,b.start),'底图直线支持的开口延续（门窗类型未知）','line');
+    if(pool.color?edgeSupport(a,b,(a.at+b.at)/2,width,px)>.58:evidence>=.80)add(point(a,a.end),point(b,b.start),'底图直线支持的开口延续（门窗类型未知）','line');
     else if(gap<=small)add(point(a,a.end),point(b,b.start),'同轴短缝补齐','junction');
     else if(gap<=doorMax&&Math.min(len(a),len(b))>=Math.max(width*1.8,pool.minL*.8))add(point(a,a.end),point(b,b.start),'双侧墙端支持的窄开口假设（待核对）','gap');
   }
@@ -138,16 +195,19 @@ function closures(axes,pool,width,px){
   // wall stub. Extend a bounded stub toward the nearest opposing perpendicular
   // wall, never beyond a typical opening, unless the image shows a straight trace.
   for(const a of axes){
-    if(a.width<width*.55||len(a)<width*3)continue;
+    if(a.width<width*.4||len(a)<width*2.7)continue;
     for(const dir of [-1,1]){
       const u=dir<0?a.start:a.end;
-      let targets=axes.filter(b=>b.h!==a.h&&b.width>=width*.55&&a.at>=b.start-width*.5&&a.at<=b.end+width*.5).map(b=>({b,gap:(b.at-u)*dir})).filter(x=>x.gap>small&&x.gap<=longMax).sort((a,b)=>a.gap-b.gap);
+      
+      let targets=axes.filter(b=>b.h!==a.h&&b.width>=width*.4&&a.at>=b.start-width*.5&&a.at<=b.end+width*.5).map(b=>({b,gap:(b.at-u)*dir})).filter(x=>x.gap>small&&x.gap<=longMax).sort((a,b)=>a.gap-b.gap);
       if(!targets.length)continue;
       const {b,gap}=targets[0];
       if(axes.some(c=>c!==a&&c.h===a.h&&Math.abs(c.at-a.at)<=width*.65&&Math.min(c.start,c.end)<Math.max(u,b.at)-1&&Math.max(c.start,c.end)>Math.min(u,b.at)+1))continue;
       let left={...a,end:Math.min(u,b.at)},right={...a,start:Math.max(u,b.at)},e=lineSupport(left,right,a.at,width,px);
-      if(e>=.82)add(point(a,u),point(a,b.at),'单侧墙端与垂直墙的图像线证据延续','line');
-      else if(gap<=doorMax&&len(a)>=width*4&&len(b)>=width*3)add(point(a,u),point(a,b.at),'墙端至垂直墙的窄开口假设（待核对）','gap');
+      if(pool.color&&axes.some(c=>c!==a&&c.h!==a.h&&anchor(a,u,c,width)))continue;
+      if(pool.color&&(gap>width*12||result.some(v=>{let b=axis(v.points);return b.h!==a.h&&anchor(a,u,b,width)})))continue;
+      if(pool.color?edgeSupport(left,right,a.at,width,px)>.58:e>=.82)add(point(a,u),point(a,b.at),'单侧墙端与垂直墙的图像线证据延续','line');
+      else if(gap<=doorMax&&len(a)>=width*3&&len(b)>=width*2.5&&!axes.some(c=>c!==a&&c.h!==a.h&&anchor(a,u,c,width)))add(point(a,u),point(a,b.at),'墙端至垂直墙的窄开口假设（待核对）','gap');
     }
   }
   // Recover long thin boundary/glazing spans when both ends terminate at the
@@ -159,14 +219,69 @@ function closures(axes,pool,width,px){
     if(!start.some(x=>end.some(y=>x!==y)))continue;
     // The thin trace must not merely span between two unrelated perpendicular
     // walls: prefer a collinear wall continuation or two opposing end anchors.
-    if(!start.some(b=>b.h===a.h)&&!end.some(b=>b.h===a.h)&&len(a)>width*18)continue;
+    const terminal=b=>b.h!==a.h&&Math.min(Math.abs(b.start-a.at),Math.abs(b.end-a.at))<width*1.3;
+    const through=b=>b.h!==a.h&&b.start<a.at-width*2&&b.end>a.at+width*2;
+    if(!(len(a)<width*9&&start.some(terminal)&&end.some(terminal)&&!axes.some(b=>through(b)&&Math.min(Math.abs(b.at-a.start),Math.abs(b.at-a.end))<width*1.3))&&!start.some(b=>b.h===a.h)&&!end.some(b=>b.h===a.h)&&!axes.some(b=>b.h===a.h&&Math.abs(a.at-b.at)<width*.65&&Math.min(Math.abs(a.start-b.end),Math.abs(a.end-b.start))<width*1.7))continue;
     if(result.some(v=>{let b=axis(v.points);return a.h===b.h&&Math.abs(a.at-b.at)<=width&&ov(a,b)>len(a)*.65}))continue;
     add(point(a,a.start),point(a,a.end),'两端连接墙网的细线边界（类型待定）','line');
+  }
+  // Paired, long exterior glazing/rail traces near the end of structural walls.
+  // Neither these boundaries nor continuations are solid structural segments.
+  const ext = axes.length ? bbox(axes.flatMap(polygon)) : null;
+  for(const a of (pool.thin||[])){
+    if(!ext||len(a)<span*.29||len(a)>span*.95)continue;
+    let side= a.h ? [ext[1],ext[3]] : [ext[0],ext[2]];
+    if(Math.min(...side.map(t=>Math.abs(a.at-t)))>width*7)continue;
+    if(!pool.thin.some(b=>a!==b&&a.h===b.h&&Math.abs(a.at-b.at)>1.2&&Math.abs(a.at-b.at)<width*1.5&&ov(a,b)>len(a)*.83))continue;
+    let anchors=axes.filter(b=>a.h!==b.h&&b.at>=a.start-width&&b.at<=a.end+width&&b.start<=a.at+width*1.5&&b.end>=a.at-width*1.5);
+    if(anchors.length<2||!anchors.some(b=>Math.abs(b.start-a.at)<width*1.5||Math.abs(b.end-a.at)<width*1.5))continue;
+    if(result.some(o=>{let b=axis(o.points);return b.h===a.h&&Math.abs(b.at-a.at)<width*1.5&&ov(a,b)>len(a)*.6}))continue;
+    add(point(a,a.start),point(a,a.end),'外侧双线边界（待核对）','line');
+    for(let t of [a.start,a.end]){
+      let v=axes.filter(b=>b.h!==a.h&&Math.abs(b.at-t)<width*1.3).map(b=>({b,d:Math.max(0,b.start-a.at,a.at-b.end)})).sort((a,b)=>a.d-b.d)[0];
+      if(v&&v.d>1&&v.d<width*10&&lineSupport({...v.b,end:Math.min(a.at,v.b.end)},{...v.b,start:Math.max(a.at,v.b.start)},v.b.at,width,px)>.74)
+        add(point(v.b,a.at),point(v.b,a.at<v.b.start?v.b.start:v.b.end),'图像支持的边缘补齐','line')
+    }
+  }
+  if(pool.color&&ext){
+    // A long wall can end on a virtual span. For a longer extension
+    // require the two painted regions to differ across the entire span.
+    const targets=axes.concat(result.map(v=>axis(v.points)));
+    for(const a of axes)if(len(a)>width*4.5)for(let dir of [-1,1]){
+      let u=dir<0?a.start:a.end;
+      const connected=targets.some(b=>b.h!==a.h&&anchor(a,u,b,width));
+      if(targets.some(b=>b.h===a.h&&b!==a&&Math.abs(b.at-a.at)<width*.5&&Math.min(Math.abs(b.start-u),Math.abs(b.end-u))<width*.5))continue;
+      let b=targets.filter(b=>b.h!==a.h&&a.at>=b.start-width*.45&&a.at<=b.end+width*.45&&(b.at-u)*dir>0).sort((b,c)=>dir*(b.at-c.at))[0];
+      if(!b)continue;
+      const gap=Math.abs(b.at-u);
+      if(gap>width*9)continue;
+      let k=0,n=0;
+      for(let v=0;v<gap;v+=2){
+        let p=u+v*dir,read=o=>px.at(a.h?p:a.at+o,a.h?a.at+o:p);
+        if(Math.abs(read(-width*.7)-read(width*.7))>13)k++;
+        n++;
+      }
+      if(!connected&&gap<=width*2.6||k>.60*n)add(point(a,u),point(a,b.at),'墙端至连续色块边界（待核对）','gap');
+    }
+    // A full-height facade may finish in glazing after the last mullion.
+    for(let h of axes)if(h.h&&Math.max(...[ext[3]-h.at,h.at-ext[1]])>(ext[3]-ext[1])-width*1.2){
+      for(let dir of [-1,1]){
+        let x=dir===1?h.end:h.start,x1=dir===1?ext[2]:ext[0];
+        let b=axes.filter(a=>!a.h&&Math.abs(a.at-x1)<=width*1.4&&Math.max(0,h.at-a.end,a.start-h.at)<width*6).sort((p,q)=>len(q)-len(p))[0];
+        if(!b||Math.abs(b.at-x)>span*.51||Math.abs(b.at-x)<width*2||axes.some(a=>a.h&&Math.abs(a.at-h.at)<width&&dir*(a.start-x)>1&&dir*(a.end-x)>1))continue;
+        let stub=h.at>b.end?b.end:b.start;
+        let n=0,k=0;
+        for(let i=Math.ceil(Math.min(x,b.at));i<Math.max(x,b.at);i++){n++;if(px.at(i,h.at)<px.bg*.9)k++}
+        if(k<.65*n)continue;
+        add([x,h.at],[b.at,h.at],'外侧着色边界（待核对）','line');
+        if(h.at>b.end||h.at<b.start)add([b.at,stub],[b.at,h.at],'外侧转角补齐','line');
+      }
+    }
   }
   return result.slice(0,300)
 }
 function run(rgba,base,providedROI,options={}){
-  const focus=H.focus(rgba,base),roi=providedROI&&!H.full(providedROI,base.width,base.height)?H.bounds(providedROI,base.width,base.height):focus.roi;
+  const focus=options.focus||H.focus(rgba,base),roi=providedROI&&!H.full(providedROI,base.width,base.height)?H.bounds(providedROI,base.width,base.height):focus.roi;
   const px=pixels(rgba,base,roi),pool=wallPool(rgba,base,roi,px),graph=structure(pool,px);
   const walls=graph.axes.map((a,i)=>({id:'GW'+(i+1),points:polygon(a),axisSide:'center',method:a.source==='solid'?'多灰度像素墙带（实际宽度候选）':'平行双线墙候选（待复核）',wallEvidence:a.source}));
   const bridge=closures(graph.axes,pool,graph.t,px);
@@ -176,10 +291,10 @@ function run(rgba,base,providedROI,options={}){
   const model={...base,walls,openings:supplied,rooms:[],outlines:[],pixelClosures:bridge};
   let min=pool.scale?Math.max(150,650000/(pool.scale*pool.scale)):Math.max(150,pool.span*pool.span*.002);
   let roomCandidates=C.roomCandidates({...model,openings:[...supplied,...bridge]},roi,{gap:clamp(graph.t*1.50,2,26),minArea:min});
-  let rooms=roomCandidates.map((r,i)=>({...r,id:'GR'+(i+1),name:'空间 '+(i+1)+'（用途待定）',kind:'未分类',method:'本地墙带拓扑闭合候选 · 未判定用途',geometryEvidence:'closed'}));
+  let rooms=roomCandidates.map((r,i)=>({...r,id:'GR'+(i+1),name:'空间 '+(i+1),kind:'未分类',method:'本地墙带拓扑闭合候选 · 未判定用途',geometryEvidence:'closed'}));
   model.rooms=rooms;model.hybridQuality={cvWalls:walls.length,rooms:rooms.length,closed:rooms.length,evidence:rooms.length,complete:false};
-  model.geometryQuality={version:'0.6-alpha',wallCandidates:walls.length,raw:pool.rawCount,filtered:graph.filtered,solid:walls.filter(w=>w.wallEvidence==='solid').length,paired:walls.filter(w=>w.wallEvidence==='paired').length,virtual:bridge.length,line:bridge.filter(v=>v.evidence==='line').length,gap:bridge.filter(v=>v.evidence==='gap').length,closed:rooms.length,scaleKnown:!!pool.scale,roi,characteristicWidthPx:graph.t,nonorthogonalSupported:false};
-  model.source='V0.6 α · 本地几何候选（用途待定）';model.aiReview=false;
+  model.geometryQuality={version:'0.7',wallCandidates:walls.length,raw:pool.rawCount,filtered:graph.filtered,solid:walls.filter(w=>w.wallEvidence==='solid').length,paired:walls.filter(w=>w.wallEvidence==='paired').length,virtual:bridge.length,line:bridge.filter(v=>v.evidence==='line').length,gap:bridge.filter(v=>v.evidence==='gap').length,closed:rooms.length,scaleKnown:!!pool.scale,color:pool.color,roi,characteristicWidthPx:graph.t,nonorthogonalSupported:false};
+  model.source='V0.7 · 本地几何候选';model.aiReview=false;model.aiNotes=[];
   return model
 }
 // Optional semantics: only name a local polygon on an unambiguous shape match.
@@ -187,9 +302,66 @@ function run(rgba,base,providedROI,options={}){
 function attachSemantics(model,hints){
   const candidates=(hints.rooms||[]).filter(r=>r.kind!=='未分类'&&C.valid(r.points)),match=[];
   function overlap(p,q){let b=bbox([...p,...q]),step=Math.max(2,Math.min(b[2]-b[0],b[3]-b[1])/60),a=0,u=0;for(let y=b[1]+step/2;y<b[3];y+=step)for(let x=b[0]+step/2;x<b[2];x+=step){let i=C.inside([x,y],p),j=C.inside([x,y],q);if(i||j)u++;if(i&&j)a++}return u?a/u:0}
-  for(let r of model.rooms)for(let h of candidates)if(overlap(r.points,h.points)>=.55)match.push([r,h]);
+  for(let r of model.rooms)for(let h of candidates)if(r.geometryEvidence!=='confirmed'&&r.kind==='未分类'&&overlap(r.points,h.points)>=.55)match.push([r,h]);
   let n=0;for(let [r,h] of match)if(match.filter(x=>x[0]===r).length===1&&match.filter(x=>x[1]===h).length===1){r.name=h.name+'（待复核）';r.kind=h.kind;r.method+='；AI 用途建议，未更改边界';n++}
   model.aiReview=true;model.aiNotes=['以本地闭合几何为准；AI 仅匹配 '+n+' / '+model.rooms.length+' 个用途建议，未直接采用 AI 墙、门窗或房间轮廓。','未证明完整套内轮廓；候选面积须核对比例和边界。'];return model
 }
-const api={run,attachSemantics,wallPool,structure,closures,axis};if(typeof module!=='undefined')module.exports=api;else root.ArchGeometry=api
+// Offline import path. Keep a user's calibration, otherwise try independent
+// printed dimensions. A proposal is deliberately unlocked until reviewed.
+function rebuild(rgba,base,roi){
+  const focus=H.focus(rgba,base);
+  const fullPlan=!roi||H.full(roi,base.width,base.height)||focus.wallBounds?.every((v,i)=>i<2?roi[i]<=v:roi[i]>=v);
+  const read=fullPlan&&!base.scaleX&&!base.scaleY&&!base.scaleLocked&&!base.calibration?.length;
+  let lines=read?D.detect(rgba,base,focus):[];
+  let proposed=read&&D.propose(lines,base);
+  let model=run(rgba,proposed||base,roi,{focus});
+  if(read&&!proposed&&model.walls.length){
+    const axes=[...model.walls,...model.pixelClosures].map(w=>axis(w.points));
+    const spans=D.spans(rgba,model,axes,model.geometryQuality.characteristicWidthPx);
+    proposed=D.propose(spans,base);
+    if(proposed){lines=spans;model=run(rgba,proposed,roi,{focus})}
+  }
+  return {model,lines}
+}
+// Clip a simple room along one orthogonal functional boundary. Refuse cuts
+// that create disjoint pieces, instead of inventing a connecting edge.
+function split(points,axis,value){
+  const k=axis==='x'?0:1;
+  if(!['x','y'].includes(axis)||!Number.isFinite(value)||!C.valid(points))return null;
+  if(points.some((p,i)=>p[k]===value&&points[(i+1)%points.length][k]===value))return null;
+  const pieces=[[],[]];
+  let hits=0;
+  for(let i=0;i<points.length;i++){
+    const a=points[i],b=points[(i+1)%points.length],v=a[k]-value,w=b[k]-value;
+    if(v<=0)pieces[0].push([...a]);
+    if(v>=0)pieces[1].push([...a]);
+    if(v===0)hits++;
+    if(v*w<0){
+      const q=[...a];q[k]=value;q[1-k]+=v/(v-w)*(b[1-k]-a[1-k]);
+      pieces.forEach(p=>p.push([...q]));hits++;
+    }
+  }
+  if(hits!==2||pieces.some(p=>!C.valid(p)||C.area(p)<4)||Math.abs(C.area(points)-C.area(pieces[0])-C.area(pieces[1]))>.01)return null;
+  return pieces
+}
+// A centre of mass can lie outside a concave room. Use a coarse interior
+// clearance search only where needed. The result is for labels, never areas.
+function labelPoint(p){
+  const c=C.centroid(p);
+  if(C.inside(c,p))return c;
+  const [x,y,X,Y]=bbox(p);let best=null,score=-1;
+  for(let r=0;r<12;r++)for(let s=0;s<12;s++){
+    const q=[x+(X-x)*(r+.5)/12,y+(Y-y)*(s+.5)/12];
+    if(!C.inside(q,p))continue;
+    let d=Infinity;
+    for(let i=0;i<p.length;i++){
+      const a=p[i],b=p[(i+1)%p.length],dx=b[0]-a[0],dy=b[1]-a[1];
+      let t=clamp(((q[0]-a[0])*dx+(q[1]-a[1])*dy)/(dx*dx+dy*dy),0,1);
+      d=Math.min(d,Math.hypot(q[0]-a[0]-dx*t,q[1]-a[1]-dy*t));
+    }
+    if(d>score){score=d;best=q}
+  }
+  return best
+}
+const api={split,labelPoint,run,rebuild,attachSemantics,wallPool,structure,closures,axis};if(typeof module!=='undefined')module.exports=api;else root.ArchGeometry=api
 })(typeof window!=='undefined'?window:globalThis);

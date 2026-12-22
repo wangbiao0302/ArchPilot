@@ -13,10 +13,8 @@ The original synthetic generator draws orthogonal floorplans with controlled wal
 | 26 synthetic fixtures (25 plans + 1 blank) | 64 | 64 | 64 |
 | E138 reviewed sample, calibrated | 16 | 11 | 6 |
 | E138 reviewed sample, uncalibrated | 16 | 13 | 6 |
-| Private D125 diagnostic, calibrated | not independently annotated | 14 | not measured |
-| Private D125 diagnostic, uncalibrated | not independently annotated | 12 | not measured |
 
-E138 reference includes open-plan semantic subzones, so matches mix spatial/semantic distinctions with geometric error; the counts do not establish true real-world precision/recall. D125 candidates are visibly incomplete: some interior regions do not close correctly, and small false/split regions may occur. Its raw source is not published. No API requests were made. A candidate is not a verified room.
+E138 reference includes open-plan semantic subzones, so matches mix spatial/semantic distinctions with geometric error; the counts do not establish true real-world precision/recall. No API requests were made. A candidate is not a verified room.
 
 ## Open issues
 

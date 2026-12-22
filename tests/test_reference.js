@@ -1,0 +1,20 @@
+// Optional real raster regression. Requires ImageMagick with the WebP codec.
+'use strict';
+const path=require('node:path'),assert=require('node:assert/strict');
+const {execFileSync}=require('node:child_process'),R=require('../src/review'),C=require('../src/core'),A=require('../src/architecture');
+const file=path.join(__dirname,'../examples/e138/reference.webp');
+const raw=execFileSync(process.env.IMAGEMAGICK||'convert',[file,'-depth','8','rgba:-'],{maxBuffer:10000000});
+const [w,h]=execFileSync(process.env.IMAGEMAGICK||'convert',[file,'-format','%w %h','info:']).toString().split(' ').map(Number);
+assert.equal(raw.length,w*h*4);
+const m=R.extract(raw,w,h);
+const reference=require('../examples/e138/case.json');
+const matches=R.evaluate(reference.rooms,m.rooms);
+assert(m.rooms.every(r=>C.valid(r.points)&&r.kind==='未分类'));
+assert.deepEqual(m.calibration.map(x=>x.mm),[7800,9500,14100,15000]);
+assert(m.scaleProposed&&!m.scaleLocked);
+assert.equal(m.outlines.length,0);assert.equal(A.stats(m).usable,null);
+assert.equal(m.grossArea,null);assert.equal(m.openings.length,0);
+assert.equal(A.stats(m).conflicts.length,0);
+assert(matches.length>=10);
+assert(C.dxf({...m,virtual:m.pixelClosures}).includes('VIRTUAL_CLOSURE'));
+console.log({bands:m.walls.length,regions:m.rooms.length,matches:matches.length,reference:reference.rooms.length});

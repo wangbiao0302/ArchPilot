@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ArchPilot · Residential plan study</title>
+<style>
+:root{--ink:#193a34;--pine:#075b48;--paper:#f4f5f0;--line:#d8ded6;--muted:#526962;--ochre:#975711;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;font:14px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,"PingFang SC",sans-serif;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
+button,.action,input{font:inherit;color:inherit}button,.action{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;font-weight:600;padding:10px 14px;background:white;border:1px solid var(--line);border-radius:6px;text-decoration:none;cursor:pointer;white-space:nowrap}
+button:focus-visible,a:focus-visible,polygon:focus-visible{outline:3px solid #df971d;outline-offset:2px}button:hover,.action:hover{background:#e7f2eb}button:disabled{opacity:.55;cursor:wait}
+[hidden]{display:none!important}header{background:#103c34;color:#fff}nav,.flex,.hd,.legend,.actions,.brand{display:flex;align-items:center;gap:12px}
+nav,main{max-width:1560px;padding-inline:clamp(18px,3vw,56px);margin:auto}nav{height:66px}
+.brand{font-size:23px;letter-spacing:-1px;font-weight:700;gap:10px}.brand svg{width:31px;height:31px}
+nav a,footer a{color:inherit;font-size:13px;text-decoration:none}nav a:hover,footer a:hover{text-decoration:underline}
+nav .tag{border-left:1px solid #73918a;padding-left:17px;margin-left:6px;color:#c5d9d3}nav .push{margin-left:auto}nav .action{background:transparent;border-color:#6d938b;color:#fff;padding:7px 13px}nav .action:hover{background:#295248}
+.tag,.meta,.num{font:11px/1.45 var(--mono);letter-spacing:1.15px;text-transform:uppercase}.meta{letter-spacing:.3px;color:var(--muted)}.num{letter-spacing:.3px}.intro{display:flex;align-items:center;justify-content:space-between;gap:20px;padding-block:24px 20px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,2.35vw,41px);font-weight:600;letter-spacing:-1.3px;line-height:1.15;margin-bottom:7px}
+h2{font-size:17px;letter-spacing:-.45px;font-weight:650}h3{font-size:14px;font-weight:650}.intro p,.help,footer{color:var(--muted)}.actions{gap:8px}.primary{color:white;border-color:var(--pine);background:var(--pine)}.primary:hover{background:#084c3e}
+.switch{display:flex;align-items:center;padding:3px;border:1px solid #cbd6ce;background:#e3e9e2;border-radius:8px}
+.switch button{border:0;background:transparent;padding:9px 13px;color:#3f5b51}.switch button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #1433281a;color:#123b2e}
+.switch button[aria-pressed=false]:hover{background:#edf3ef}
+#work{display:grid;grid-template-columns:1fr 1fr clamp(292px,24vw,354px);gap:14px;--plate:clamp(466px,calc(100vh - 343px),760px)}
+.panel{background:#fff;border:1px solid var(--line);border-radius:10px;min-width:0;overflow:hidden}
+.hd{min-height:54px;padding:12px 16px;border-bottom:1px solid var(--line);justify-content:space-between;gap:6px}
+.hd .tag{color:var(--pine);letter-spacing:.7px}.control{font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer}input[type=checkbox]{margin:0;accent-color:var(--pine)}
+figure{margin:0}.plate{height:var(--plate);display:grid;place-items:center;background:white;position:relative}.plate svg{display:block;width:100%;height:var(--plate)}
+#drawing{background-image:linear-gradient(#819e9220 1px,transparent 1px),linear-gradient(90deg,#819e9220 1px,transparent 1px);background-size:24px 24px;background-position:center}
+.zone{stroke:#fff;stroke-width:1;vector-effect:non-scaling-stroke;cursor:pointer;transition:fill .13s}.zone.active{fill:#f0b35b!important;stroke:#975711;stroke-width:1.4}
+.ink{pointer-events:none}.legend{padding:10px 14px;border-top:1px solid var(--line);font-size:12px;min-height:46px;color:var(--muted);gap:12px;flex-wrap:wrap}
+.key{display:inline-flex;align-items:center;gap:5px}.key:before{content:"";width:11px;height:11px;display:inline-block;background:var(--key);border-radius:2px}.key.line:before{height:0;border-top:2px dashed var(--key);background:transparent;width:18px}
+#listPanel{display:flex;flex-direction:column;height:calc(var(--plate) + 102px)}
+#detail{padding:12px 15px;background:#f7f8f3;border-bottom:1px solid var(--line);min-height:89px}
+#detail .flex{justify-content:space-between;gap:3px}#detail p{font-size:12px;color:var(--muted);margin-top:5px}.area{font-size:17px;white-space:nowrap}
+#schedule{overflow-y:auto;flex:1;scrollbar-width:thin}#schedule button{width:100%;display:grid;grid-template-columns:31px 1fr auto;align-items:center;gap:5px;justify-items:start;text-align:left;padding:8px 15px;border:0;border-bottom:1px solid #ecf0ea;border-radius:0;font-weight:450}
+#schedule button[aria-pressed=true]{background:#fff1d8;color:#783f07;font-weight:650}.code{font:11px var(--mono);border-radius:4px;background:var(--key);color:#123e32;padding:3px 5px}.help{font-size:12px;line-height:1.55}
+.export{padding:11px 14px;border-top:1px solid var(--line)}.export button{width:100%;padding:9px}.export svg{width:14px;height:14px}
+#metrics{display:grid;grid-template-columns:repeat(4,1fr);padding-block:18px;margin:16px auto;gap:0}
+#metrics div{padding:0 20px;border-right:1px solid var(--line)}#metrics div:last-child{border-right:0}
+#metrics span{display:block;color:var(--muted);font-size:12px}#metrics b{display:block;font-size:clamp(21px,1.82vw,31px);letter-spacing:-.85px;font-weight:600;color:var(--pine);margin:3px 0}
+#metrics small{font-size:12px;color:var(--muted)}#status{background:#e5eee8;border-radius:7px;border-left:3px solid var(--pine);padding:12px 16px;margin-bottom:15px;line-height:1.5}
+#status.error{background:#fff1d6;color:#814510;border-color:var(--ochre)}
+#evidence{display:grid;grid-template-columns:1fr 1fr 1fr;gap:28px;padding:20px 0 24px}#evidence h3{font-size:15px;margin-bottom:5px}#evidence p{font-size:13px;color:var(--muted);line-height:1.6}
+footer{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;font-size:12px;border-top:1px solid var(--line);padding:18px 0 32px}
+@media(max-width:1160px){.intro{align-items:flex-start;flex-direction:column;gap:13px}#work{grid-template-columns:1fr 1fr 265px;gap:9px}.hd{padding:10px}.legend{gap:8px;padding:8px}.hd .tag{font-size:10px}h2{font-size:15px}}
+@media(max-width:940px){#work{grid-template-columns:1fr 1fr;--plate:clamp(340px,60vw,550px)}#listPanel{grid-column:1/-1;height:auto}#detail{min-height:auto}#schedule{display:grid;grid-template-columns:1fr 1fr;max-height:215px;flex:none}nav .tag{display:none}#metrics{grid-template-columns:1fr 1fr;row-gap:15px}#metrics div:nth-child(2){border:0}}
+@media(max-width:620px){nav,main{padding-inline:12px}nav{gap:10px;height:56px}.brand{font-size:20px;gap:5px}.brand svg{width:26px}nav .action{font-size:11px;padding:6px 9px}.intro{padding:18px 0 14px}h1{font-size:25px;letter-spacing:-.75px}.intro p{font-size:13px}.actions{flex-wrap:wrap;gap:6px}.actions button{font-size:12px;padding:8px}
+#work{--plate:72vw;gap:6px}.hd{flex-wrap:wrap;align-content:center;align-items:center;min-height:66px;padding:9px;gap:3px}.hd h2{width:100%}.hd .tag{font-size:10px}.legend{font-size:10px;gap:5px}.control{font-size:11px}#schedule button{font-size:11px;padding:8px;grid-template-columns:23px 1fr auto;gap:2px}.code{font-size:10px;padding:2px 3px}
+#metrics div{padding:0 12px}#evidence{grid-template-columns:1fr;gap:17px;padding-top:4px}.meta{font-size:10px}}
+@media print{nav .action,.actions,.export,footer a,#status{display:none}#schedule{overflow:visible}#schedule button{padding:3px 8px;font-size:10px}#work{--plate:480px;grid-template-columns:1fr 1fr 220px}#listPanel{height:auto;grid-column:auto}#metrics{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<header><nav><div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="#c9e9d4" stroke-width="2.5" aria-hidden="true"><path d="M2 30V2h18v6h10v22H18m-8 0H2m9-28v12h8m-8 7v9m3-10h16"/></svg>ArchPilot</div><span class="tag">Residential plan study · v0.7</span><a class="push" href="https://github.com/wangbiao0302/ArchPilot/tree/v0.4-secure-qwen">GitHub ↗</a><a class="action" href="./demo.html?v=07">Editor · 中文 ↗</a></nav></header>
+<main>
+<section class="intro">
+  <div><h1 id="title">From plan image to editable geometry</h1><p id="subtitle">E138 · Compare the reviewed drawing with a fresh extraction from the same pixels.</p></div>
+  <div class="actions"><div class="switch"><button id="reference" aria-pressed="true">Reviewed</button><button id="run" aria-pressed="false" disabled>▷ Run extraction</button></div>
+  <button id="upload" class="primary">Try a plan ↑</button><input type="file" hidden id="file" accept="image/png,image/jpeg,image/webp"></div>
+</section>
+<div id="status" role="status" aria-live="polite" hidden></div>
+<section id="work">
+  <figure class="panel">
+    <div class="hd"><h2>Source image</h2><label class="control"><input type="checkbox" id="full"> Full sheet</label></div>
+    <div class="plate"><svg id="source" role="img" aria-label="Original plan with selected region highlighted"></svg></div>
+    <figcaption class="legend" id="sourceNote"></figcaption>
+  </figure>
+  <figure class="panel">
+    <div class="hd"><h2 id="mode">Reviewed drawing</h2><label class="control"><input type="checkbox" id="overlay"> Show original</label></div>
+    <div class="plate"><svg id="drawing" role="img" aria-label="Reconstructed room boundaries"></svg></div>
+    <figcaption class="legend" id="key"></figcaption>
+  </figure>
+  <aside class="panel" id="listPanel">
+    <div class="hd"><h2 id="listTitle">Zone schedule</h2><span class="meta" id="unit"></span></div>
+    <div id="detail" aria-live="polite"></div>
+    <div id="schedule"></div>
+    <div class="export"><button id="dxf"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 1v10M5 7l4 4 4-4M2 12v4h14v-4"/></svg><span id="saveLabel">Reviewed DXF</span></button></div>
+  </aside>
+</section>
+<section id="metrics" class="panel" aria-label="Measurements"></section>
+<section id="evidence"></section>
+<footer><span>ArchPilot v0.7 · Research prototype · Estimates from drawings only. No survey or title verification.</span><a href="https://github.com/wangbiao0302/ArchPilot/blob/v0.4-secure-qwen/docs/validation-v07.md">Method and limitations ↗</a></footer>
+</main>
+<script>/*CORE*/</script><script>/*ARCH*/</script><script>/*HYBRID*/</script><script>/*DIMENSIONS*/</script><script>/*GEOMETRY*/</script><script>/*CASE*/</script><script>/*REVIEW*/</script>
+</body></html>
