@@ -2,7 +2,7 @@
 const C=window.Recon,A=window.Arch,H=window.ArchHybrid,G=window.ArchGeometry,D=window.ArchDimensions,$=id=>document.getElementById(id),qa=s=>[...document.querySelectorAll(s)],canvas=$('canvas'),ctx=canvas.getContext('2d');
 const L=window.ArchLabels,S=window.ArchSuite;
 let displayDims=()=>{},dimensionCandidates=[],dimensionSource=null;
-let model=C.clone(window.CASE),imageData=window.CASE_IMAGE,img=new Image(),roi=[106,80,728,1075],mode='overlay',tool='select',selected=null,history=[],draft=[],hover=null,drag=null,candidates=[],candidateType='',checked=new Set(),s=1,ox=0,oy=0,cw=0,ch=0,dpr=1;
+let model=C.clone(window.CASE),imageData=window.CASE_IMAGE,img=new Image(),roi=[0,0,model.width,model.height],mode='overlay',tool='select',selected=null,history=[],draft=[],hover=null,drag=null,candidates=[],candidateType='',checked=new Set(),s=1,ox=0,oy=0,cw=0,ch=0,dpr=1;
 const tips={split:'在选中区域内点击直线两端，自动沿横向或纵向延伸至边界。',select:'点击对象或右侧空间；拖动控制点修改边界。',pan:'按住鼠标拖动画布；滚轮缩放。',room:'沿实际净使用空间内边界点击，按 Enter 或完成轮廓。',outline:'沿主体外墙轴线点击闭合；阳台单独绘制，在右侧设为阳台。',wall:'点击墙带矩形的两个对角。',door:'依次点击门洞两端。',window:'依次点击窗户两端。',cal:'沿指定方向点击已知尺寸的两端。',roi:'点击矩形识别范围的两个对角。'};
 const fmt=x=>x==null?'—':x.toFixed(2),status=t=>$('status').textContent=t;
 function snapshot(){if(aiCandidate)clearAI();aiPreview=false;history.push({model:C.clone(model),roi:[...roi]});if(history.length>35)history.shift();$('undo').disabled=false}
@@ -230,18 +230,21 @@ $('autoRebuild').onclick=()=>{
     if((model.rooms.length||model.walls.length||model.outlines.length)&&!confirm('检测到 '+q.wallCandidates+' 段墙带、'+q.closed+' 个闭合区域。将替换现有几何和套内轮廓，可撤销。继续？'))return;
     if(L){try{L.read(pixels,next)}catch{next.readNames=0;next.textWarning=true}}
     next.autoSuite=true;next.usesReviewed=false;next.version='0.8';
+    // A saved scale stays intact. Expose fresh drawing evidence for the
+    // same two-axis review offered by a first import.
+    if(next.scaleLocked&&!q.cropped&&!lines.length)lines=readSpans(pixels,next);
     if(lines.length)next.dimensionLines=lines;
     snapshot();clearAI();model=next;roi=q.roi;selected=null;candidates=[];checked.clear();
     $('showAxes').checked=false;changeMode('overlay');setTool('select');
-    displayDims(calibrationLines(model),!model.scaleLocked);
+    displayDims(calibrationLines(model),true);
     refresh();fit();
-    status(!q.closed?'只检测到墙段，未形成闭合空间。请检查识别范围或补画边界。':model.scaleLocked?'已保留校准，核对名称和附属空间。':'核对蓝色 X 和橙色 Y 的毫米数，再确认并锁定。可拖动顶点调整边界。')
+    status(!q.closed?'只检测到墙段，未形成闭合空间。请检查识别范围或补画边界。':model.scaleLocked?'已保留原比例。若要按新读数重算，请核对两段并锁定。':'核对蓝色 X 和橙色 Y 的毫米数，再确认并锁定。可拖动顶点调整边界。')
   }catch(e){status('离线识别失败 '+e.message)}
 };
 $('autoEnvelope').onclick=()=>{if(model.hybridQuality&&!model.hybridQuality.complete){status('当前候选未证明完整户型闭合，不能将局部闭合区域当成套内。请沿外墙轴线绘制并划分附属空间。');return}if(model.outlines.length&&!confirm('将已有套内轮廓替换为待复核的自动外轮廓，继续？'))return;let f=A.autoOutline({...model,openings:[...model.openings,...(model.pixelClosures||[])]},roi);if(!f){status('没有可靠封闭轴网，现有轮廓未改动。可手工补齐局部边界。');return}snapshot();editOutline();model.outlines=[f];selected={group:'outlines',id:f.id};$('showOutline').checked=true;refresh();status('已生成待复核轴线外轮廓；需划分阳台、排除设备和飘窗。')};$('thr').oninput=()=>$('thrText').textContent=$('thr').value;
 function doDetect(kind){if(!img.complete||!img.naturalWidth){status('请等待图片载入。');return}candidateType=kind;checked.clear();try{if(kind==='walls'){let c=document.createElement('canvas');c.width=model.width;c.height=model.height;let g=c.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0,c.width,c.height);candidates=C.wallCandidates(g.getImageData(0,0,c.width,c.height).data,c.width,c.height,roi,{threshold:Number($('thr').value),minLen:Math.max(10,Number($('minLen').value)||35)})}else{candidates=C.roomCandidates(model,roi,{gap:Math.max(0,Math.min(64,Number($('gap').value)||0))})}setTool('select');if(mode==='source')changeMode('overlay');renderCandidates();draw();status(candidates.length?'已提取 '+candidates.length+' 个候选。请复核；在已有轮廓上采纳可能重复。':'未识别到候选；请调整范围、阈值或补齐闭合边界。')}catch(err){status('识别失败：'+err.message)}}
 $('detectWalls').onclick=()=>doDetect('walls');$('detectRooms').onclick=()=>doDetect('rooms');$('clearCandidates').onclick=()=>{candidates=[];checked.clear();renderCandidates();draw();status('候选已清除。')};$('accept').onclick=()=>{let values=candidates.filter(c=>checked.has(c.id));if(!values.length)return;let accepted=0,skipped=0;snapshot();for(let c of values){if(candidateType==='rooms'){if(model.rooms.some(r=>C.overlap(c.points,r.points))){skipped++;continue}model.rooms.push({...c,id:uid('R')});accepted++}else{if(model.walls.some(w=>C.overlap(c.points,w.points))){skipped++;continue}model.walls.push({...c,id:uid('W')});accepted++}}candidates=[];checked.clear();refresh();status('已采纳 '+accepted+' 个；为防止重复，跳过 '+skipped+' 个重叠候选。')};
-$('sample').onclick=()=>{if(model.name!==window.CASE.name&&!confirm('恢复示例会替换当前模型，继续吗？'))return;load(window.CASE,window.CASE_IMAGE,[106,80,728,1075]);status('已恢复 E138 示例及锁定的尺寸比例。')};$('upload').onclick=()=>$('file').click();$('openProject').onclick=()=>$('projectFile').click();
+$('sample').onclick=()=>{if(model.name!==window.CASE.name&&!confirm('恢复示例会替换当前模型，继续吗？'))return;load(window.CASE,window.CASE_IMAGE);status('已恢复 E138 示例及锁定的尺寸比例。')};$('upload').onclick=()=>$('file').click();$('openProject').onclick=()=>$('projectFile').click();
 $('file').onchange=async()=>{let f=$('file').files[0];$('file').value='';if(!f)return;try{let url=URL.createObjectURL(f),im=new Image();try{im.src=url;await im.decode();let z=Math.min(1,2400/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*z);c.height=Math.round(im.naturalHeight*z);let g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);let data=c.toDataURL('image/png');load({version:'0.8',name:f.name.replace(/\.[^.]+$/,''),width:c.width,height:c.height,scaleX:null,scaleY:null,source:'待识别 · 本机处理',calibration:[],rooms:[],walls:[],openings:[]},data);status('已导入图片。点击「一键识别」读取尺寸和空间。')}finally{URL.revokeObjectURL(url)}}catch(err){status('无法读取图像：'+err.message)}};
 function validRefs(lines){
   return Array.isArray(lines)&&lines.length<=600&&lines.every(d=>Array.isArray(d?.points)&&d.points.length===2&&d.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))
@@ -258,6 +261,12 @@ $('exportPng').onclick=()=>{let c=document.createElement('canvas'),g=c.getContex
 // Endpoints stay on the measured extension lines even if the wall is broken.
 const directions=['x','y'],colors={x:'#01679d',y:'#bc4e0b'};
 let pairRefs={},pickAxis=null,summaryDims='',dimAudit=null;
+function readSpans(pixels,m){
+  const outer=D.detect(pixels,m,H.focus(pixels,m));
+  if(!m.geometryQuality)return outer;
+  const axes=[...m.walls,...(m.pixelClosures||[])].map(w=>G.axis(w.points));
+  return outer.concat(D.spans(pixels,m,axes,m.geometryQuality.characteristicWidthPx))
+}
 function calibrationLines(m){
   return m.dimensionLines?.length?m.dimensionLines:(m.calibration||[]).filter(v=>directions.includes(v.axis)).map((d,i)=>({...d,id:'R'+(i+1),len:D.measure(d),readings:[{mm:d.mm}]}))
 }
@@ -436,9 +445,7 @@ if(D){
     draw()
   };
   $('localDim').onclick=()=>{if(aiBusy||!img.complete||!img.naturalWidth)return;try{
-    const pixels=sourcePixels(),f=H.focus(pixels,model);
-    let ds=D.detect(pixels,model,f);
-    if(model.geometryQuality)ds=ds.concat(D.spans(pixels,model,[...model.walls,...(model.pixelClosures||[])].map(w=>G.axis(w.points)),model.geometryQuality.characteristicWidthPx));
+    const ds=readSpans(sourcePixels(),model);
     setTool('select');changeMode('overlay');displayDims(ds,true);fit()
   }catch(e){dimMessage('尺寸识别失败 '+e.message,true)}};
   $('dimApply').onclick=()=>{

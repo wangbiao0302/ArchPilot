@@ -165,7 +165,7 @@ function read(rgba,m){
    if(names.includes('客厅')&&names.includes('餐厅')){
      names.splice(names.indexOf('餐厅'),1);names[names.indexOf('客厅')]='客餐厅'
    }
-   r.name=names.join(' / ');r.kind=local[0].kind;
+   r.name=names.join(' / ');r.kind=classes.has('公共')?'公共':local[0].kind;
    r.include=!['设备','阳台','飘窗'].includes(r.kind);
    r.method='本地识读，分区与名称待核对';named++
  }

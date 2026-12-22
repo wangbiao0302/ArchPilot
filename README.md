@@ -6,7 +6,7 @@ ArchPilot is an independent research prototype exploring how architectural domai
 
 **V0.8 · Two-axis review, editable room schedules and provisional suite outlines**
 
-[Open the English study](https://wangbiao0302.github.io/ArchPilot/review.html?v=08) · [Open the Chinese editor](https://wangbiao0302.github.io/ArchPilot/demo.html?v=08) · [Validation](docs/validation-v08.md)
+[Open the English study](https://wangbiao0302.github.io/ArchPilot/review.html?v=08) · [Open the Chinese editor](https://wangbiao0302.github.io/ArchPilot/demo.html?v=08a) · [Validation](docs/validation-v08.md)
 
 Start with the reviewed E138 case. Select a zone to see it highlighted in the source, then choose **Run extraction**. This computes a new drawing directly from pixels. **Try a plan** runs the same local pipeline on a different PNG, JPEG or WebP. Exporting DXF uses the visible version of the geometry.
 

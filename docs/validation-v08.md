@@ -1,6 +1,6 @@
 # ArchPilot 0.8 · reviewing a new drawing
 
-[Open the editor](https://wangbiao0302.github.io/ArchPilot/demo.html?v=08) · [Compare the reference](https://wangbiao0302.github.io/ArchPilot/review.html?v=08)
+[Open the editor](https://wangbiao0302.github.io/ArchPilot/demo.html?v=08a) · [Compare the reference](https://wangbiao0302.github.io/ArchPilot/review.html?v=08)
 
 ## Three steps
 
@@ -20,7 +20,7 @@ Efficiency equals the estimated suite divided by the positive gross area shown o
 
 ## Reproducible public example
 
-The English study isolates geometric extraction. The Chinese editor adds local reading and outline estimation. The reviewed sample opens with stored reference geometry. To repeat a fresh import use the [original image](../examples/e138/reference.webp). The cropped image does not show a gross-area label.
+The English study isolates geometric extraction. The Chinese editor adds local reading and outline estimation. The reviewed sample opens with stored reference geometry. To repeat a fresh import use the [original image](../examples/e138/reference.webp). The cropped image does not show a gross-area label. Running extraction on the open project retains its existing scale and gross area until the user confirms new readings. A fresh image import starts without those stored references.
 
 | E138 development case | Reviewed project | Fresh import |
 | --- | ---: | ---: |
@@ -32,6 +32,6 @@ The English study isolates geometric extraction. The Chinese editor adds local r
 
 Ten reviewed zones match extracted geometry at a sampled intersection over union of at least 0.70. A close overall area can coexist with missed or merged rooms. This single drawing was used in development. It cannot establish accuracy on unseen plans. See [the geometry evaluation method](validation-v07.md).
 
-Run `node tests/test_reference.js` with ImageMagick and WebP support. The workflow tests cover anisotropic reference lengths, incorrect and repeated dimensions, voting ties, manual correction, optional gross area, independent selection, and DXF coordinates. Run `node tests/test_workflow.js` and `node tests/test_ui_mock.js`. The synthetic geometry fixtures in `node tests/geometry_benchmark.js` check development scenarios separately.
+Run `node tests/test_reference.js` with ImageMagick and WebP support. The workflow tests cover anisotropic reference lengths, incorrect and repeated dimensions, voting ties, manual correction, optional gross area, independent selection, and DXF coordinates. Run `node tests/test_workflow.js` and `ARCHPILOT_RASTER=1 node tests/test_ui_mock.js` with ImageMagick to include the reviewed sample rerun. The synthetic geometry fixtures in `node tests/geometry_benchmark.js` check development scenarios separately.
 
 Scans, rotated labels, missing text, clipped plans, mixed uses, symbols, skew, unusual fonts and changes in image resolution can all produce missing or incorrect results. The two measurements correct global X/Y scaling only. Perspective requires a rectified image. Inspect the drawing before using the estimate. This prototype is intended for design studies.
