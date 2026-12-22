@@ -1,5 +1,21 @@
 # ArchPilot
 
+## 跨 AI 开发入口 / Handoff
+
+当前开发基线：V0.8，分支 `v0.4-secure-qwen`（历史分支名不代表当前版本）。新 AI 必须先阅读 [AGENTS.md](AGENTS.md)、[PROGRESS.md](PROGRESS.md)、[CHANGELOG.md](CHANGELOG.md)、[TESTING.md](TESTING.md)。以当前分支源码为准，不依赖历史聊天。不要直接从旧 main 开发。
+
+```sh
+git clone https://github.com/wangbiao0302/ArchPilot.git
+cd ArchPilot
+git switch v0.4-secure-qwen
+git status --short
+python3 scripts/build_demo.py
+python3 -m http.server 8000
+```
+打开 http://localhost:8000/docs/demo.html 或直接打开生成的 HTML。英文案例为 docs/review.html。静态发布目录 docs/；发布前核对 GitHub Pages 实际分支配置，不擅自改变。可选云端部署见 backend/DEPLOY_ZH.md。不要把密钥写进源码。
+
+架构：浏览器本地像素 → core/hybrid/geometry/architecture（墙体、拓扑、区域）→ dimensions/labels（尺寸与用途候选）→ suite（独立套内轮廓）→ app（编辑、确认、统计、导出）；ui.html 与 review.html 是模板，scripts/build_demo.py 将模块与 E138 示例打包到 docs/demo.html、docs/review.html。ai.js 是可选云端候选入口；backend/ 为 Worker、D1 与部署材料。生成文件不作为主要编辑入口。
+
 **Knowledge-constrained floor plan reconstruction and architectural spatial analysis**
 
 ArchPilot is an independent research prototype exploring how architectural domain knowledge can help convert raster residential floor plans into editable geometry, meaningful room boundaries, and explicit area calculations. It combines computational geometry, classical computer vision, wall-axis priors, and an interactive human-in-the-loop workflow.
