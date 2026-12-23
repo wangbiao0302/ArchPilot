@@ -4,7 +4,7 @@ function factor(r){return r.kind==='设备'||r.kind==='飘窗'?0:r.kind==='阳�
 // The editable net-area list is independent of the suite outline.
 function picked(r){
   if(typeof r.picked==='boolean')return r.picked;
-  return r.include!==false&&factor(r)===1
+  return r.include===true||(r.include!==false&&!['设备','飘窗','庭院'].includes(r.kind))
 }
 function stats(m){let base=C.summary(m),sc=scaleCheck(m),r=base.rows.map(x=>{let orig=m.rooms.find(z=>z.id===x.id),hold=orig?.geometryEvidence==='hint'||(m.hybridQuality&&!m.geometryQuality&&x.kind==='未分类')||sc.warning;let area=hold?null:x.area,counted=!m.geometryQuality||(orig?.geometryEvidence==='confirmed'&&x.kind!=='未分类');return {...x,area,counted,picked:picked(x),factor:factor(x),weighted:area===null||!counted?null:area*factor(x)}});let measured=r.filter(x=>x.area!==null),confirmed=measured.filter(x=>x.counted),usable=known(m)&&confirmed.length?confirmed.filter(x=>!['设备','飘窗','阳台'].includes(x.kind)).reduce((s,x)=>s+x.area,0):null,weighted=known(m)&&confirmed.length?confirmed.reduce((s,x)=>s+x.weighted,0):null;let outlines=(m.outlines||[]).map(o=>({...o,area:C.mm2(o.points,m),factor:o.kind==='阳台'?.5:o.kind==='排除'?-1:1})),conflicts=[],issues=[];
  for(let i=0;i<outlines.length;i++){let a=outlines[i];if(!C.valid(a.points))issues.push('存在无效轮廓');if(a.kind==='排除'){let parents=outlines.filter(b=>b.kind==='主体'&&a.points.every(p=>C.inside(p,b.points)));if(parents.length!==1)issues.push('排除轮廓必须位于一个主体轮廓内部')}for(let j=i+1;j<outlines.length;j++){let b=outlines[j];if(C.overlap(a.points,b.points)&&((a.kind==='排除')===(b.kind==='排除')||a.kind==='阳台'||b.kind==='阳台'))conflicts.push([a.id,b.id])}}

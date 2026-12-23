@@ -35,8 +35,8 @@ m.rooms=[room('a','公共',box(15,15,305,205)),room('b','阳台',box(315,15,405,
 const result=S.derive(m);
 assert.equal(result.reason,'');m.outlines=result.outlines;
 const q=A.stats(m);assert.equal(q.shell,14);assert.equal(q.yieldRate,null);
-assert.equal(q.netSelected,11.02);
-assert.equal(q.selectedCount,1);
+assert.equal(q.netSelected,14.44);
+assert.equal(q.selectedCount,2);
 m.grossArea=20;m.rooms[1].picked=true;m.rooms[0].name='自定义房间';
 assert.equal(A.stats(m).yieldRate,70);assert.equal(A.stats(m).netSelected,14.44);
 assert.deepEqual(S.derive(m).outlines,m.outlines);

@@ -7,7 +7,7 @@ const entries=Object.entries(vocabulary).flatMap(([kind,names])=>names.map(name=
 function kindOf(name){
   const str=name.trim().replace(/（待复核）|\s/g,'');
   const entry=entries.filter(e=>str.includes(e.name)).sort((a,b)=>b.name.length-a.name.length)[0];
-  return /飘窗|凸窗/.test(str)?'飘窗':/阳台/.test(str)?'阳台':/设备|管井|电梯|空调|楼梯|风井/.test(str)?'设备':entry?.kind||'未分类'
+  return /庭院|courtyard|花园|露台/.test(str)?'庭院':/飘窗|凸窗/.test(str)?'飘窗':/阳台/.test(str)?'阳台':/设备|管井|电梯|空调|楼梯|风井/.test(str)?'设备':entry?.kind||'未分类'
 }
 // Cluster adjacent scanline runs. Joining horizontal fragments only keeps stacked labels separate.
 function parts(gray,w,h,cut,gap){
@@ -81,7 +81,7 @@ function word(gray,w,o,cut){
 }
 function labels(gray,m,raw=false){
  const found=[];
- for(let [cut,gap] of [[160,5],[105,13],[115,6],[186,4]]){
+ for(let [cut,gap] of [[160,5],[105,13],[115,6],[186,4],[224,4]]){
    const components=parts(gray,m.width,m.height,cut,gap);
    // Some labels touch nearby text by just a few pixels. Check pairs of
    // separate large glyphs on the same baseline as a second pass.
@@ -97,7 +97,7 @@ function labels(gray,m,raw=false){
      const room=m.rooms.find(r=>C.inside([o.x,o.y],r.points));
      if(!room)continue;
      const match=word(gray,m.width,o,cut);
-     if(match&&match.score>.32)found.push({...match,...o,id:room.id,cut});
+     if(match&&(raw||match.score>.32))found.push({...match,...o,id:room.id,cut});
    }
  }
  return found.sort((a,b)=>b.score-a.score)
@@ -143,6 +143,174 @@ function gross(gray,m){
  if(!found.length||new Set(found.map(r=>r.value)).size!==1)return null;
  return found[0]
 }
+// A readable room name outside every closed polygon is a useful missing-room
+// signal. Recover only a wall-supported local candidate and keep it explicitly
+// provisional: a label alone never becomes measured or confirmed geometry.
+function rectangleRecovery(gray,m,word,crop,t){
+ const w=m.width,cx=(word.l+word.r)/2,cy=(word.t+word.b)/2,sides={left:[],right:[],top:[],bottom:[]};
+ for(const wall of [...m.walls,...(m.pixelClosures||[])]){
+  const p=wall.points;if(!p?.length)continue;
+  const xs=p.map(q=>q[0]),ys=p.map(q=>q[1]),l=Math.min(...xs),r=Math.max(...xs),top=Math.min(...ys),b=Math.max(...ys);
+  if(b-top>Math.max(2,(r-l)*2)&&cy>=top-t&&cy<=b+t){
+   if(r<cx)sides.left.push({at:r,d:cx-r});if(l>cx)sides.right.push({at:l,d:l-cx});
+  }
+  if(r-l>Math.max(2,(b-top)*2)&&cx>=l-t&&cx<=r+t){
+   if(b<cy)sides.top.push({at:b,d:cy-b});if(top>cy)sides.bottom.push({at:top,d:top-cy});
+  }
+ }
+ for(const key of Object.keys(sides))sides[key]=sides[key].filter(o=>o.d<t*16).sort((a,b)=>a.d-b.d)[0]?.at;
+ const missing=['left','right','top','bottom'].filter(k=>!Number.isFinite(sides[k]));
+ if(missing.length!==1)return null;
+ const side=missing[0],horizontal=side==='top'||side==='bottom',start=horizontal?sides.left:sides.top,end=horizontal?sides.right:sides.bottom;
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end-start<t*3)return null;
+ const origin=horizontal?cy:cx,dir=side==='top'||side==='left'?-1:1,span=end-start,found=[];
+ for(let d=t*3;d<t*16;d++){
+  const at=origin+dir*d;if(at<crop[horizontal?1:0]+2||at>crop[horizontal?3:2]-2)break;
+  let best=null;
+  for(let off=-3;off<=3;off++){
+   let dark=0,n=0,gap=0,maxGap=0;
+   for(let u=Math.ceil(start+2);u<=Math.floor(end-2);u++){
+    const x=horizontal?u:at+off,y=horizontal?at+off:u;
+    if(x<0||y<0||x>=w||y>=m.height)continue;
+    n++;if(gray[Math.round(y)*w+Math.round(x)]<224){dark++;gap=0}else{gap++;maxGap=Math.max(maxGap,gap)}
+   }
+   const coverage=n?dark/n:0,score=coverage-(n?maxGap/n:1)*.45;
+   if(n&&maxGap<=Math.max(5,n*.12)&&coverage>=.58&&(!best||score>best.score))best={at:at+off,score,coverage};
+  }
+  if(best)found.push(best);
+ }
+ if(!found.length)return null;
+ // Prefer the nearest complete trace; a one-pixel antialiasing neighbour has
+ // the same evidence, so group it rather than inventing multiple candidates.
+ found.sort((a,b)=>Math.abs(a.at-origin)-Math.abs(b.at-origin)||b.score-a.score);
+ sides[side]=found[0].at+(side==='top'||side==='left'?1:-1);
+ const l=sides.left,r=sides.right,top=sides.top,b=sides.bottom;
+ if(!(l<r&&top<b&&r-l>t*3&&b-top>t*3))return null;
+ const points=[[l,top],[r,top],[r,b],[l,b]];
+ const area=C.area(points);
+ if(!C.valid(points)||!C.inside([cx,cy],points)||area<(word.r-word.l)*(word.b-word.t)*3||area>(crop[2]-crop[0])*(crop[3]-crop[1])*.45)return null;
+ return {points};
+}
+function recoverWord(gray,rgba,m,word){
+ const w=m.width,h=m.height,t=m.geometryQuality?.characteristicWidthPx||12,cx=(word.l+word.r)/2,cy=(word.t+word.b)/2;
+ const radius=Math.max(120,Math.min(360,t*16)),plan=m.geometryQuality.roi;
+ let crop=[Math.max(plan[0],Math.floor(cx-radius)),Math.max(plan[1],Math.floor(cy-radius)),Math.min(plan[2],Math.ceil(cx+radius)),Math.min(plan[3],Math.ceil(cy+radius))];
+ if(crop[2]-crop[0]<80||crop[3]-crop[1]<80)return null;
+ const weak=new Uint8ClampedArray(rgba.length).fill(255);
+ for(let y=crop[1];y<crop[3];y++)for(let x=crop[0];x<crop[2];x++)if(gray[y*w+x]<205)for(let k=0;k<4;k++)weak[4*(y*w+x)+k]=k===3?255:0;
+ // Text is evidence for the search, not a wall inside the recovered room.
+ for(let y=Math.max(crop[1],word.t-5);y<Math.min(crop[3],word.b+6);y++)for(let x=Math.max(crop[0],word.l-5);x<Math.min(crop[2],word.r+6);x++)for(let k=0;k<3;k++)weak[4*(y*w+x)+k]=255;
+ const extra=C.wallCandidates(weak,w,h,crop,{threshold:128,minLen:Math.max(12,t*2),minThick:1,maxThick:Math.max(3,t*1.2)});
+ const temp={width:w,height:h,walls:[...m.walls,...extra],openings:[...(m.openings||[]),...(m.pixelClosures||[])]};
+ const raw=C.roomCandidates(temp,crop,{gap:2,minArea:Math.max(80,t*t*2)});
+ const candidates=raw.filter(r=>{
+  if(!C.valid(r.points)||!C.inside([cx,cy],r.points))return false;
+  const area=C.area(r.points),xs=r.points.map(p=>p[0]),ys=r.points.map(p=>p[1]),bw=Math.max(...xs)-Math.min(...xs),bh=Math.max(...ys)-Math.min(...ys);
+  // A bay window is a shallow strip; a near-square/deep rectangle is usually a dimension-line cage outside the wall.
+  if(word.kind==='飘窗'&&Math.min(bw,bh)>Math.max(bw,bh)*.5)return false;
+  return area>(word.r-word.l)*(word.b-word.t)*3&&area<(crop[2]-crop[0])*(crop[3]-crop[1])*.45&&bw>t*2&&bh>t*2;
+ }).sort((a,b)=>C.area(b.points)-C.area(a.points));
+ const supported=r=>{
+  const xs=r.points.map(p=>p[0]),ys=r.points.map(p=>p[1]),l=Math.min(...xs),rr=Math.max(...xs),t0=Math.min(...ys),b=Math.max(...ys),lines=[...m.walls,...(m.pixelClosures||[])];
+  let sides=0;
+  for(const wall of lines){
+   const p=wall.points,x=p.map(q=>q[0]),y=p.map(q=>q[1]),wl=Math.min(...x),wr=Math.max(...x),wt=Math.min(...y),wb=Math.max(...y),xOverlap=Math.max(0,Math.min(rr,wr)-Math.max(l,wl)),yOverlap=Math.max(0,Math.min(b,wb)-Math.max(t0,wt));
+   if(yOverlap>(b-t0)*.35&&(Math.abs(wr-l)<t*1.5||Math.abs(wl-l)<t*1.5))sides|=1;
+   if(yOverlap>(b-t0)*.35&&(Math.abs(wl-rr)<t*1.5||Math.abs(wr-rr)<t*1.5))sides|=2;
+   if(xOverlap>(rr-l)*.35&&(Math.abs(wb-t0)<t*1.5||Math.abs(wt-t0)<t*1.5))sides|=4;
+   if(xOverlap>(rr-l)*.35&&(Math.abs(wt-b)<t*1.5||Math.abs(wb-b)<t*1.5))sides|=8;
+  }
+  return sides;
+ };
+ let found=candidates.find(r=>[1,2,4,8].reduce((n,bit)=>n+(supported(r)&bit?1:0),0)>=2);
+ if(!found)found=rectangleRecovery(gray,m,word,crop,t);
+ if(found&&word.kind==='飘窗'){const xs=found.points.map(p=>p[0]),ys=found.points.map(p=>p[1]),bw=Math.max(...xs)-Math.min(...xs),bh=Math.max(...ys)-Math.min(...ys);if(Math.min(bw,bh)>Math.max(bw,bh)*.5)found=null}
+ if(!found||m.rooms.some(r=>C.overlap(r.points,found.points)))return null;
+ return {...found,id:'LR'+(m.rooms.length+1),name:word.name,kind:word.kind,include:!['设备','飘窗','庭院'].includes(word.kind),geometryEvidence:'hint',method:'房名与周边墙线恢复 · 边界及面积待复核',labelHints:[{name:word.name,box:[word.l,word.t,word.r,word.b]}]};
+}
+function recoverMissing(gray,rgba,m){
+ if(!m.geometryQuality?.roi||!m.rooms.length)return;
+ const [x0,y0,x1,y1]=m.geometryQuality.roi,all={...m,rooms:[{id:'ALL',points:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]}]};
+ const words=labels(gray,all).filter(o=>o.score>.56&&o.min>.24&&o.margin>.085).sort((a,b)=>b.score-a.score),used=[];
+ for(const word of words){
+  const cx=(word.l+word.r)/2,cy=(word.t+word.b)/2;
+  if(used.some(o=>o.name===word.name&&Math.hypot((o.l+o.r-word.l-word.r)/2,(o.t+o.b-word.t-word.b)/2)<8))continue;
+  used.push(word);
+  if(m.rooms.some(r=>C.inside([cx,cy],r.points)))continue;
+  const room=recoverWord(gray,rgba,m,word);
+  if(room){m.rooms.push(room);m.geometryQuality.labelRecovered=(m.geometryQuality.labelRecovered||0)+1}
+ }
+}
+function suggestDashedBays(m){
+ const dashes=(m.pixelClosures||[]).filter(o=>o.evidence==='dashed');
+ if(!dashes.length)return;
+ const t=m.geometryQuality?.characteristicWidthPx||12;
+ for(const r of m.rooms){
+  if(r.kind!=='未分类'||r.geometryEvidence!=='closed')continue;
+  const xs=r.points.map(p=>p[0]),ys=r.points.map(p=>p[1]),l=Math.min(...xs),rr=Math.max(...xs),top=Math.min(...ys),b=Math.max(...ys),w=rr-l,h=b-top,long=Math.max(w,h),short=Math.min(w,h),horizontal=w>=h;
+  if(long<short*2.8||short<t*1.4||short>t*6)continue;
+  const shortMm=short*(horizontal?(m.scaleY||0):(m.scaleX||0));
+  if(shortMm&&(shortMm<300||shortMm>1300))continue;
+  const match=dashes.some(o=>{
+   if(!o.points||o.points.length!==2)return false;
+   const [a,b0]=o.points,oh=Math.abs(a[1]-b0[1])<1;
+   if(oh!==horizontal)return false;
+   const at=oh?a[1]:a[0],start=oh?Math.min(a[0],b0[0]):Math.min(a[1],b0[1]),end=oh?Math.max(a[0],b0[0]):Math.max(a[1],b0[1]);
+   const near=horizontal?Math.min(Math.abs(at-top),Math.abs(at-b)):Math.min(Math.abs(at-l),Math.abs(at-rr));
+   return near<t*.9&&Math.max(0,Math.min(end,horizontal?rr:b)-Math.max(start,horizontal?l:top))>long*.65;
+  });
+  if(match){r.name='飘窗（待复核）';r.kind='飘窗';r.include=false;r.method+='；细长虚线边界形态建议，用途待复核';r.labelSource='geometry-hint'}
+ }
+}
+function mergeCadFragments(m){
+ const lines=(m.pixelClosures||[]).filter(o=>o.note==='CAD线稿边界（待核对）'&&(o.cadBlue??0)<.08&&o.points?.length===2);
+ const box=r=>[Math.min(...r.points.map(p=>p[0])),Math.min(...r.points.map(p=>p[1])),Math.max(...r.points.map(p=>p[0])),Math.max(...r.points.map(p=>p[1]))];
+ let merged=0;
+ for(const line of lines){
+  if(!m.pixelClosures.includes(line))continue;
+  const [p,q]=line.points,horizontal=Math.abs(p[1]-q[1])<1,at=horizontal?p[1]:p[0],start=horizontal?Math.min(p[0],q[0]):Math.min(p[1],q[1]),end=horizontal?Math.max(p[0],q[0]):Math.max(p[1],q[1]);
+  for(let i=0;i<m.rooms.length;i++)for(let j=i+1;j<m.rooms.length;j++){
+   const a=m.rooms[i],b=m.rooms[j];
+   const A=box(a),B=box(b),shared=horizontal?Math.min(A[2],B[2])-Math.max(A[0],B[0]):Math.min(A[3],B[3])-Math.max(A[1],B[1]);
+   const adjacent=horizontal?((Math.abs(A[3]-at)<4&&Math.abs(B[1]-at)<4)||(Math.abs(B[3]-at)<4&&Math.abs(A[1]-at)<4)):((Math.abs(A[2]-at)<4&&Math.abs(B[0]-at)<4)||(Math.abs(B[2]-at)<4&&Math.abs(A[0]-at)<4));
+   const full=shared>=Math.min(horizontal?Math.min(A[2]-A[0],B[2]-B[0]):Math.min(A[3]-A[1],B[3]-B[1]),end-start)*.78;
+   if(!adjacent||!full)continue;
+   const an=(a.labelHints||[]).length>0,bn=(b.labelHints||[]).length>0,openPair=an&&bn&&['公共','交通'].includes(a.kind)&&['公共','交通'].includes(b.kind);if(an===bn&&!openPair)continue;
+   const keep=openPair?(a.kind==='公共'?a:b):(an?a:b),drop=keep===a?b:a,K=box(keep),D=box(drop),l=Math.min(K[0],D[0]),t=Math.min(K[1],D[1]),r=Math.max(K[2],D[2]),bt=Math.max(K[3],D[3]);
+   const coversThird=m.rooms.some(x=>{if(x===a||x===b)return false;const X=box(x),iw=Math.max(0,Math.min(r,X[2])-Math.max(l,X[0])),ih=Math.max(0,Math.min(bt,X[3])-Math.max(t,X[1]));return iw*ih>Math.max(20,(X[2]-X[0])*(X[3]-X[1])*.15)});if(coversThird)continue;
+   keep.points=[[l,t],[r,t],[r,bt],[l,bt]];if(openPair){keep.labelHints=[...(keep.labelHints||[]),...(drop.labelHints||[])];keep.name=[...new Set(keep.labelHints.map(x=>x.name))].join(' / ');keep.kind='公共'}keep.method+='；排除低置信CAD内部分隔';keep.cadMergedFragments=(keep.cadMergedFragments||0)+1;
+   m.rooms=m.rooms.filter(x=>x!==drop);m.pixelClosures=m.pixelClosures.filter(x=>x!==line);merged++;i=-1;break
+  }
+ }
+ if(merged)m.geometryQuality.cadFragmentMerges=merged;
+ return merged
+}
+function mergeDiningLiving(m){
+ const allowed=new Set(['玄关','餐厅','客厅']);
+ const eligible=r=>{const names=(r.labelHints||[]).map(h=>h.name);return names.length>0&&names.every(n=>allowed.has(n))};
+ const box=r=>{const xs=r.points.map(p=>p[0]),ys=r.points.map(p=>p[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]};
+ const touch=(a,b)=>{const A=box(a),B=box(b);const sx=Math.min(A[2],B[2])-Math.max(A[0],B[0]),sy=Math.min(A[3],B[3])-Math.max(A[1],B[1]);return (Math.abs(A[2]-B[0])<9&&sy>12)||(Math.abs(B[2]-A[0])<9&&sy>12)||(Math.abs(A[3]-B[1])<9&&sx>12)||(Math.abs(B[3]-A[1])<9&&sx>12)};
+ const used=new Set();let merged=0;
+ for(let i=0;i<m.rooms.length;i++){
+  if(used.has(i)||!eligible(m.rooms[i]))continue;
+  const group=[i];used.add(i);
+  for(let changed=true;changed;){changed=false;for(let j=0;j<m.rooms.length;j++)if(!used.has(j)&&eligible(m.rooms[j])&&group.some(g=>touch(m.rooms[g],m.rooms[j]))){group.push(j);used.add(j);changed=true}}
+  if(group.length<2)continue;
+  const parts=group.map(g=>m.rooms[g]),poly=C.unionPolys(parts.map(r=>r.points));
+  if(!poly)continue;
+  const area=Math.abs(C.area(poly)),sum=parts.reduce((s,r)=>s+Math.abs(C.area(r.points)),0);
+  if(area>sum*1.04)continue;
+  const conflicts=m.rooms.some((r,k)=>!group.includes(k)&&r.points.some(q=>C.inside(q,poly)));
+  if(conflicts)continue;
+  const hints=parts.flatMap(r=>r.labelHints||[]),names=[...new Set(hints.map(h=>h.name))];
+  if(!(names.includes('玄关')||names.includes('餐厅')||names.includes('客厅')))continue;
+  const keep=parts[0];
+  keep.points=poly;keep.name='餐客厅';keep.kind='公共';keep.labelHints=hints;keep.method+='；开放式玄关/餐厅/客厅合并为餐客厅（待核对）';keep.geometryEvidence=keep.geometryEvidence||'closed';keep.diningLivingMerged=group.length;
+  m.rooms=m.rooms.filter((r,k)=>!group.includes(k)||k===group[0]);merged++;i=-1
+ }
+ if(merged)m.geometryQuality.diningLivingMerges=merged;
+ return merged
+}
 function read(rgba,m){
  const gray=new Uint8Array(m.width*m.height);
  for(let i=0;i<gray.length;i++)gray[i]=rgba[4*i+3]<128?255:.30*rgba[4*i]+.59*rgba[4*i+1]+.11*rgba[4*i+2];
@@ -166,7 +334,7 @@ function read(rgba,m){
      names.splice(names.indexOf('餐厅'),1);names[names.indexOf('客厅')]='客餐厅'
    }
    r.name=names.join(' / ');r.kind=classes.has('公共')?'公共':local[0].kind;
-   r.include=!['设备','阳台','飘窗'].includes(r.kind);
+   r.include=!['设备','飘窗','庭院'].includes(r.kind);
    r.method='本地识读，分区与名称待核对';named++
  }
  m.readNames=named;
@@ -174,8 +342,10 @@ function read(rgba,m){
    const hint=gross(gray,m);
    if(hint){m.grossArea=hint.value;m.grossHint=hint}
  }
+ mergeCadFragments(m);mergeDiningLiving(m);recoverMissing(gray,rgba,m);suggestDashedBays(m);
+ m.readNames=named+(m.geometryQuality?.labelRecovered||0);
  return m
 }
-const api={read,kindOf,labels,gross};
+const api={read,kindOf,labels,gross,recoverMissing,recoverWord,suggestDashedBays,rectangleRecovery,mergeCadFragments,mergeDiningLiving,parts,word};
 if(typeof module!=='undefined')module.exports=api;else root.ArchLabels=api;
 })(typeof window!=='undefined'?window:globalThis);

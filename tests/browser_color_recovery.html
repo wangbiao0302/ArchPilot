@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ArchPilot colour recovery diagnostic</title>
+<style>body{font:14px/1.5 system-ui;max-width:1100px;margin:24px auto;padding:0 16px}pre{white-space:pre-wrap;background:#f4f6f5;padding:16px;border-radius:8px}</style>
+<h1>Colour recovery diagnostic</h1>
+<p>Local pixels only. Choose the coloured test plan; no network or AI request is made.</p>
+<input id="file" type="file" accept="image/png,image/jpeg,image/webp">
+<pre id="out">Waiting for an image.</pre>
+<script src="../src/core.js"></script>
+<script src="../src/architecture.js"></script>
+<script src="../src/hybrid.js"></script>
+<script src="../src/dimensions.js"></script>
+<script src="../src/labels.js"></script>
+<script src="../src/suite.js"></script>
+<script src="../src/geometry.js"></script>
+<script>
+document.getElementById('file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image(); image.src = url; await image.decode();
+    const z = Math.min(1, 2400 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas'); canvas.width = Math.round(image.naturalWidth*z); canvas.height = Math.round(image.naturalHeight*z);
+    const context = canvas.getContext('2d', {willReadFrequently:true}); context.fillStyle = '#fff'; context.fillRect(0,0,canvas.width,canvas.height); context.drawImage(image,0,0,canvas.width,canvas.height);
+    const pixels = context.getImageData(0,0,canvas.width,canvas.height).data;
+    const base = {width:canvas.width,height:canvas.height,rooms:[],walls:[],openings:[],outlines:[],calibration:[],scaleX:null,scaleY:null,grossArea:null};
+    const model = ArchGeometry.rebuild(pixels, base).model;
+    const gray = new Uint8Array(model.width*model.height);
+    for (let i=0;i<gray.length;i++) gray[i] = pixels[4*i+3] < 128 ? 255 : .30*pixels[4*i]+.59*pixels[4*i+1]+.11*pixels[4*i+2];
+    const roi = model.geometryQuality.roi, all = {...model,rooms:[{id:'ALL',points:[[roi[0],roi[1]],[roi[2],roi[1]],[roi[2],roi[3]],[roi[0],roi[3]]]}]};
+    const words = ArchLabels.labels(gray, all), t = model.geometryQuality.characteristicWidthPx;
+    const box = points => [Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))];
+    const targets = words.filter(o=>['设备平台','厨房'].includes(o.name)).map(o=>{
+      const cx=(o.l+o.r)/2,cy=(o.t+o.b)/2,radius=Math.max(120,Math.min(360,t*16));
+      const crop=[Math.max(roi[0],Math.floor(cx-radius)),Math.max(roi[1],Math.floor(cy-radius)),Math.min(roi[2],Math.ceil(cx+radius)),Math.min(roi[3],Math.ceil(cy+radius))];
+      const recovered=ArchLabels.recoverWord(gray,pixels,model,o);
+      return {name:o.name,score:o.score,min:o.min,margin:o.margin,box:[o.l,o.t,o.r,o.b],inside:model.rooms.some(r=>Recon.inside([cx,cy],r.points)),recovered:recovered?{box:box(recovered.points),evidence:recovered.geometryEvidence}:null};
+    });
+    const dashes = (model.pixelClosures||[]).filter(o=>o.evidence==='dashed').map(o=>({points:o.points,dashes:o.dashCount,note:o.note}));
+    const before = model.rooms.map(r=>({name:r.name,box:box(r.points)}));
+    const nearKitchen = o => { const b=box(o.points); return b[2]>=100&&b[0]<=750&&b[3]>=450&&b[1]<=850; };
+    const kitchenGeometry = {walls:model.walls.filter(nearKitchen).map(o=>({id:o.id,box:box(o.points)})),closures:(model.pixelClosures||[]).filter(nearKitchen).map(o=>({id:o.id,box:box(o.points),note:o.note,evidence:o.evidence}))};
+    const px = {bg:255,gray,at:(x,y)=>{x=Math.round(x);y=Math.round(y);return x<0||y<0||x>=model.width||y>=model.height?255:gray[y*model.width+x]}};
+    const pool = ArchGeometry.wallPool(pixels,model,roi,px);
+    const leftAxes = pool.axes.filter(a=>!a.h&&a.at<220&&a.start<900&&a.end>400).map(a=>({h:a.h,at:a.at,start:a.start,end:a.end,width:a.width,source:a.source}));
+    ArchLabels.read(pixels, model);
+    document.getElementById('out').textContent = JSON.stringify({width:model.width,height:model.height,scale:[model.scaleX,model.scaleY],t,before,targets,dashes,kitchenGeometry,leftAxes,after:model.rooms.map(r=>({name:r.name,box:box(r.points),evidence:r.geometryEvidence,method:r.method})),readNames:model.readNames,textWarning:model.textWarning||false},null,2);
+  } catch (error) {
+    document.getElementById('out').textContent = error.stack || String(error);
+  } finally { URL.revokeObjectURL(url); }
+});
+</script>

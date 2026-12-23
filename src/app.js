@@ -177,7 +177,7 @@ function renderRows(q){
   $('resetPicks').disabled=$('checkAll').disabled=!q.rows.length;
 }
 $('checkAll').onchange=()=>{snapshot();for(const r of model.rooms)r.picked=$('checkAll').checked;refresh()};
-$('resetPicks').onclick=()=>{snapshot();for(const r of model.rooms){delete r.picked;r.include=A.factor(r)===1}refresh()};
+$('resetPicks').onclick=()=>{snapshot();for(const r of model.rooms){delete r.picked;r.include=!['设备','飘窗','庭院'].includes(r.kind)}refresh()};
 $('reviewUses').onclick=()=>{
   if(!confirm('已将阳台、飘窗、设备及公共空间分别标明，并确认剩余待定区都属于室内？'))return;
   snapshot();model.usesReviewed=true;refresh()

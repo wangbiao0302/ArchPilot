@@ -5,7 +5,7 @@ global.document={getElementById(k){return elements[k]||(elements[k]=make())},que
 global.Image=class{constructor(){this.complete=true;this.naturalWidth=830;this.naturalHeight=1160;}set src(v){this.onload?.()}};
 global.ResizeObserver=class{constructor(f){this.f=f}observe(){this.f()}};
 global.addEventListener=()=>{};document.getElementById('opacity').value='64';document.getElementById('showOutline').checked=true;document.getElementById('showAxes').checked=true;document.getElementById('gap').value='12';document.getElementById('thr').value='120';document.getElementById('minLen').value='35';
-require('../src/app.js');assert.equal(elements.selectedArea.textContent,'89.97');assert.equal(elements.allArea.textContent,'105.81');assert.equal(elements.shellArea.textContent,'107.59');assert.equal(elements.yieldRate.textContent,'78.0%');assert.equal(elements.sx.readOnly,true);elements.sx.value='40';elements.sx.onchange();assert.equal(elements.shellArea.textContent,'107.59');assert.equal(elements.sx.value,'16.32302');
+require('../src/app.js');assert.equal(elements.selectedArea.textContent,'97.73');assert.equal(elements.allArea.textContent,'105.81');assert.equal(elements.shellArea.textContent,'107.59');assert.equal(elements.yieldRate.textContent,'78.0%');assert.equal(elements.sx.readOnly,true);elements.sx.value='40';elements.sx.onchange();assert.equal(elements.shellArea.textContent,'107.59');assert.equal(elements.sx.value,'16.32302');
 const firstRow=elements.rows.children[0];
 const field=firstRow.children[2].children[0];
 field.value='后勤设备';field.onchange();
@@ -15,7 +15,7 @@ elements.checkAll.checked=false;elements.checkAll.onchange();
 assert.equal(elements.selectedArea.textContent,'0.00');
 assert.equal(elements.shellArea.textContent,'107.59');
 assert.equal(elements.yieldRate.textContent,'78.0%');
-elements.resetPicks.click();assert.equal(elements.selectedArea.textContent,'89.97');
+elements.resetPicks.click();assert.equal(elements.selectedArea.textContent,'97.73');
 elements.focusDims.click();assert(elements.dimReview.open);
 elements.dimApply.click();assert(!elements.dimReview.open);
 elements.undo.click();

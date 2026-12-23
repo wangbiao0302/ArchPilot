@@ -27,4 +27,35 @@ let set=new Set(queue.subarray(0,n)),edges=new Map(),edgeCount=0,put=(x,y,a,b)=>
 function ascii(s){return String(s??'').replace(/[\r\n]/g,' ').replace(/[^\x20-\x7e]/g,c=>'\\U+'+c.charCodeAt(0).toString(16).toUpperCase().padStart(4,'0'))}
 function dxf(m,options={}){let unitless=options.unitless===true;if(!unitless&&!(m.scaleX>0&&m.scaleY>0))throw Error('请先完成比例校准');let lines=[],g=(k,v)=>{lines.push(String(k),String(v))},p=(q)=>[q[0]*(unitless?1:m.scaleX),(m.height-q[1])*(unitless?1:m.scaleY)];let layers=[['WALL',7],['WINDOW',4],['DOOR_OPENING',3],['ROOM_LABEL',7],['VIRTUAL_ROOM',8],['WALL_AXIS_100',6],['WALL_AXIS_200',4],['WALL_AXIS_OTHER',8],['VIRTUAL_CLOSURE',30],['SUITE_AXIS_OUTLINE',3],['BALCONY_AXIS_OUTLINE',2],['EXCLUSION_AXIS_OUTLINE',1],...Object.values(TYPES).map(([v],i)=>['ROOM_'+v,2+i%6])];g(0,'SECTION');g(2,'HEADER');g(9,'$ACADVER');g(1,'AC1015');g(9,'$INSUNITS');g(70,unitless?0:4);g(9,'$MEASUREMENT');g(70,unitless?0:1);g(0,'ENDSEC');g(0,'SECTION');g(2,'TABLES');g(0,'TABLE');g(2,'LAYER');g(5,'F000');g(100,'AcDbSymbolTable');g(70,layers.length+1);for(let [l,c] of [['0',7],...layers]){g(0,'LAYER');g(2,l);g(70,0);g(62,c);g(6,'CONTINUOUS')}g(0,'ENDTAB');g(0,'ENDSEC');g(0,'SECTION');g(2,'ENTITIES');const poly=(pts,l)=>{if(!valid(pts))return;g(0,'LWPOLYLINE');g(100,'AcDbEntity');g(8,l);g(100,'AcDbPolyline');g(90,pts.length);g(70,1);for(let q of pts){let [x,y]=p(q);g(10,x.toFixed(3));g(20,y.toFixed(3))}};for(let w of m.walls)poly(w.points,'WALL');const line=(pts,layer)=>{if(pts.length!==2)return;let [a,b]=pts.map(p);g(0,'LINE');g(100,'AcDbEntity');g(8,layer);g(100,'AcDbLine');g(10,a[0]);g(20,a[1]);g(30,0);g(11,b[0]);g(21,b[1]);g(31,0)};for(let a of m.axes||[])line(a.points,a.nominal===100?'WALL_AXIS_100':a.nominal===200?'WALL_AXIS_200':'WALL_AXIS_OTHER');for(let a of m.virtual||[])line(a.points,'VIRTUAL_CLOSURE');for(let a of m.outlines||[])poly(a.points,a.kind==='阳台'?'BALCONY_AXIS_OUTLINE':a.kind==='排除'?'EXCLUSION_AXIS_OUTLINE':'SUITE_AXIS_OUTLINE');for(let o of m.openings){if(o.points.length!==2)continue;let [a,b]=o.points.map(p);g(0,'LINE');g(100,'AcDbEntity');g(8,o.kind==='door'?'DOOR_OPENING':'WINDOW');g(100,'AcDbLine');g(10,a[0]);g(20,a[1]);g(30,0);g(11,b[0]);g(21,b[1]);g(31,0)}for(let r of m.rooms){if(!valid(r.points))continue;let hint=r.geometryEvidence==='hint'||(m.hybridQuality&&r.kind==='未分类')||(m.geometryQuality&&r.geometryEvidence!=='confirmed');let layer=hint?'VIRTUAL_ROOM':'ROOM_'+(TYPES[r.kind]||TYPES.未分类)[0];poly(r.points,layer);let [x,y]=p(centroid(r.points));g(0,'TEXT');g(100,'AcDbEntity');g(8,'ROOM_LABEL');g(100,'AcDbText');g(10,x);g(20,y);g(30,0);g(40,unitless?10:130);g(1,ascii(unitless?r.name+' (unitless)':hint?`${r.name} (unverified)`:`${r.name} ${mm2(r.points,m).toFixed(2)} m2`));g(50,0);g(100,'AcDbText');g(73,0)}g(0,'ENDSEC');g(0,'EOF');return lines.join('\r\n')+'\r\n'}
 function csv(m){let esc=x=>{let s=String(x??'');if(/^[\s]*[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};return '\uFEFF'+['ID,空间,类别,面积(m2),计入选中合计,方法',...summary(m).rows.map(r=>[r.id,r.name,r.kind,r.area===null?'':r.area.toFixed(3),r.include?'是':'否',r.method].map(esc).join(','))].join('\r\n')}
-const api={TYPES,clone,area,centroid,inside,valid,clipCoord,mm2,summary,overlap,wallCandidates,roomCandidates,dxf,csv};if(typeof module!=='undefined')module.exports=api;else root.Recon=api})(typeof window!=='undefined'?window:globalThis);
+function unionPolys(list){
+ const polys=list.filter(p=>valid(p));if(polys.length<2)return null;
+ const pp=polys.flatMap(p=>p),xs=pp.map(q=>q[0]),ys=pp.map(q=>q[1]),x0=Math.floor(Math.min(...xs)),y0=Math.floor(Math.min(...ys)),x1=Math.ceil(Math.max(...xs)),y1=Math.ceil(Math.max(...ys)),step=2;
+ const nx=Math.ceil((x1-x0)/step),ny=Math.ceil((y1-y0)/step),fill=new Uint8Array(nx*ny);
+ for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const c=[x0+(i+.5)*step,y0+(j+.5)*step];if(polys.some(p=>inside(c,p)))fill[j*nx+i]=1}
+ const bridged=fill.slice();
+ for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)if(!fill[j*nx+i]){
+  let up=false,dn=false,lf=false,rt=false;for(let d=1;d<=3;d++){if(j-d>=0&&fill[(j-d)*nx+i])up=true;if(j+d<ny&&fill[(j+d)*nx+i])dn=true;if(i-d>=0&&fill[j*nx+i-d])lf=true;if(i+d<nx&&fill[j*nx+i+d])rt=true}
+  if((up&&dn)||(lf&&rt))bridged[j*nx+i]=1
+ }
+ fill.set(bridged);
+ const edges=new Map(),key=(x,y)=>x+','+y,ey=[...Array(ny+1)].map((_,j)=>y0+j*step),ex=[...Array(nx+1)].map((_,i)=>x0+i*step);
+ const put=(a,b,c,d)=>edges.set(key(a,b)+'>'+key(c,d),1);
+ for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)if(fill[j*nx+i]){
+  const xa=ex[i],xb=ex[i+1],ya=ey[j],yb=ey[j+1];
+  if(j===0||!fill[(j-1)*nx+i])put(xa,ya,xb,ya);
+  if(i===nx-1||!fill[j*nx+i+1])put(xb,ya,xb,yb);
+  if(j===ny-1||!fill[(j+1)*nx+i])put(xb,yb,xa,yb);
+  if(i===0||!fill[j*nx+i-1])put(xa,yb,xa,ya)
+ }
+ const loops=[];
+ while(edges.size){
+  const first=edges.keys().next().value,start=first.split('>')[0],loop=[];let cur=start,guard=0;
+  while(guard++<200000){const k=[...edges.keys()].find(e=>e.startsWith(cur+'>'));if(!k)return null;loop.push(cur.split(',').map(Number));const nxt=k.split('>')[1];edges.delete(k);cur=nxt;if(cur===start)break;if(edges.size===0)return null}
+  loops.push(loop)
+ }
+ if(!loops.length)return null;
+ const loop=loops.sort((a,b)=>Math.abs(area(b))-Math.abs(area(a)))[0],out=[];
+ for(let i=0;i<loop.length;i++){const p=loop[(i-1+loop.length)%loop.length],q=loop[i],r=loop[(i+1)%loop.length];if((q[0]-p[0])*(r[1]-q[1])!==(q[1]-p[1])*(r[0]-q[0]))out.push(q)}
+ return valid(out)?out:null
+}
+const api={TYPES,unionPolys,clone,area,centroid,inside,valid,clipCoord,mm2,summary,overlap,wallCandidates,roomCandidates,dxf,csv};if(typeof module!=='undefined')module.exports=api;else root.Recon=api})(typeof window!=='undefined'?window:globalThis);
